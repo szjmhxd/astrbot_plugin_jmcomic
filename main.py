@@ -43,7 +43,7 @@ from .pica.utils import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_jmcomic"
-PLUGIN_VERSION = "v1.4.1"
+PLUGIN_VERSION = "v1.4.2"
 
 # 合并转发节点里的发送者昵称；JM 用固定昵称，哔咔按来源显示。
 FORWARD_NICKNAME = "JM"
@@ -307,25 +307,28 @@ class JmComicPlugin(Star):
         """把文件读成 OneBot 支持的 base64:// URI（不写日志）。"""
         return "base64://" + base64.b64encode(path.read_bytes()).decode("ascii")
 
-    async def _send_file(self, event: AstrMessageEvent, file_path: Path) -> bool:
+    async def _send_file(self, event: AstrMessageEvent, file_path: Path) -> str:
         """发送 PDF / 压缩包文件，依次尝试三条路径：
 
         1. AstrBot 文件消息段（配置了 callback_api_base 时会自动转成 HTTP 链接，
            NapCat 直接下载，跨容器/跨主机也能用）；
         2. OneBot ``upload_*_file`` 传本地路径（同一文件系统时可用）；
         3. OneBot ``upload_*_file`` 传 ``base64://``（NapCat 读不到 AstrBot 路径时的兜底）。
+
+        返回 ``"ok"`` / ``"oversize"``（超过 base64 内联上限，未尝试发送）/ ``"failed"``。
+        调用方对 ``"oversize"`` 只记日志并把文件保留到 failed/，不向会话发报错。
         """
         path = Path(file_path)
         name = path.name
         try:
             await event.send(MessageChain([File(name=name, file=str(path))]))
-            return True
+            return "ok"
         except Exception as exc:
             logger.warning("[jmcomic] 文件消息段发送失败，尝试 OneBot 上传接口：%s", exc)
 
         bot = getattr(event, "bot", None)
         if bot is None:
-            return False
+            return "failed"
 
         try:
             group_id = event.get_group_id()
@@ -351,7 +354,7 @@ class JmComicPlugin(Star):
 
         try:
             await upload(str(path))
-            return True
+            return "ok"
         except Exception as exc:
             logger.warning(
                 "[jmcomic] OneBot 本地路径上传失败（%s），尝试 base64 内联", type(exc).__name__
@@ -360,7 +363,7 @@ class JmComicPlugin(Star):
         try:
             size = path.stat().st_size
         except OSError:
-            return False
+            return "failed"
         if size > FILE_INLINE_MAX_BYTES:
             logger.warning(
                 "[jmcomic] 文件过大（%.1f MB），超过 base64 内联上限 %s MB，未发送：%s",
@@ -368,17 +371,17 @@ class JmComicPlugin(Star):
                 FILE_INLINE_MAX_BYTES // 1024 // 1024,
                 name,
             )
-            return False
+            return "oversize"
         try:
             file_uri = await asyncio.to_thread(self._file_to_base64_uri, path)
             await upload(file_uri)
-            return True
+            return "ok"
         except Exception as exc:
             # 不打印异常全文：可能回显整段 base64
             logger.warning(
                 "[jmcomic] OneBot base64 上传也失败了（%s）：%s", name, type(exc).__name__
             )
-            return False
+            return "failed"
 
     # ------------------------------------------------------------------
     # 主流程
@@ -539,22 +542,31 @@ class JmComicPlugin(Star):
             await self._send_password(event, prepared.password, prepared.work_dir, settings)
 
         failed_files: list[Path] = []
+        oversize_files: list[Path] = []
         for file_path in files:
-            if not await self._send_file(event, file_path):
+            status = await self._send_file(event, file_path)
+            if status == "oversize":
+                oversize_files.append(file_path)
+            elif status != "ok":
                 failed_files.append(file_path)
             await asyncio.sleep(max(0, settings.send_interval))
         if failed_files:
             kept = await asyncio.to_thread(self._keep_failed_files, failed_files)
             await self._reply(
                 event,
-                "文件发送失败：单个文件超过 "
-                f"{FILE_INLINE_MAX_BYTES // 1024 // 1024} MB 内联上限、平台文件大小限制，"
-                "或 NapCat 读不到 AstrBot 的本地文件。已按插件里「单卷 PDF / 压缩包大小上限」"
-                "自动拆卷，若仍失败可在插件配置中调低该上限（默认 40 MB），"
-                "或把「发送图片」设为逐张发送。若 NapCat 与 AstrBot 不在同一容器/主机，"
-                "可在 AstrBot 配置里设置 callback_api_base（填 NapCat 能访问到的 AstrBot 地址，"
-                "例如 http://<AstrBot容器名>:6185）。"
-                + (f"文件已保留在服务器：{kept}" if kept else ""),
+                "文件发送失败（平台限制，或 NapCat 读不到 AstrBot 的本地文件）。"
+                "若 NapCat 与 AstrBot 不在同一容器/主机，请在 AstrBot 配置里设置 "
+                "callback_api_base（填 NapCat 能访问到的 AstrBot 地址，例如 "
+                "http://<AstrBot容器名>:6185）。" + (f"文件已保留在服务器：{kept}" if kept else ""),
+            )
+        if oversize_files:
+            # 超出大小只记日志并保留文件，不再往会话里发报错消息。
+            kept = await asyncio.to_thread(self._keep_failed_files, oversize_files)
+            logger.warning(
+                "[jmcomic] %s 有 %s 个文件超过发送上限未发出，已保留：%s",
+                label,
+                len(oversize_files),
+                kept,
             )
 
         notes: list[str] = []
@@ -871,9 +883,9 @@ class JmComicPlugin(Star):
             f"• 发送内容：{self._delivery_config_text(settings)}",
             f"• 图片：{self._forward_config_text(settings)}",
             f"• PDF：{'开' if settings.send_pdf else '关'}"
-            + f"（单卷上限 {settings.pdf_max_mb} MB，实际不超过 48 MB）",
+            + f"（单卷上限 {settings.pdf_max_mb} MB，最高按 40 MB 生效，超限先自动压缩再拆卷）",
             f"• 压缩包：{'开' if settings.send_archive else '关'}"
-            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB，实际不超过 48 MB）",
+            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB，最高按 40 MB 生效）",
             f"• 加密：{self._security_config_text(settings)}",
             "• 网络：哔咔接口 picaapi.picacomic.com，国内一般可直连",
             "• 发送 / 加密 / 密码相关设置只能在 AstrBot 插件配置中修改",
@@ -902,9 +914,9 @@ class JmComicPlugin(Star):
             f"• 发送内容：{self._delivery_config_text(settings)}",
             f"• 图片：{self._forward_config_text(settings)}",
             f"• PDF：{'开' if settings.send_pdf else '关'}"
-            + f"（单卷上限 {settings.pdf_max_mb} MB，实际不超过 48 MB）",
+            + f"（单卷上限 {settings.pdf_max_mb} MB，最高按 40 MB 生效，超限先自动压缩再拆卷）",
             f"• 压缩包：{'开' if settings.send_archive else '关'}"
-            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB，实际不超过 48 MB）",
+            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB，最高按 40 MB 生效）",
             f"• 加密：{self._security_config_text(settings)}",
         ]
         if settings.allowed_sessions:

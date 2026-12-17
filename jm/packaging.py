@@ -15,14 +15,24 @@ from typing import Any
 from .archives import ArchiveError, build_archives, normalize_format, validate_archive
 from .models import PageRef
 from .passwords import PasswordError, generate_password
-from .pdf import PdfBuildError, build_pdfs, clear_pdf_metadata, protect_pdf, validate_pdf
+from .pdf import (
+    PdfBuildError,
+    build_pdfs_adaptive,
+    clear_pdf_metadata,
+    protect_pdf,
+    validate_pdf,
+)
 
 _MB = 1024 * 1024
 
-# PDF / 压缩包通过 OneBot 上传接口以 base64 内联发送的文件大小上限。
+# PDF / 压缩包通过 OneBot 上传接口以 base64 内联发送的文件大小硬上限。
 # NapCat 与 AstrBot 不在同一文件系统时本地路径不可见，base64 是跨容器的兜底；
-# 超过该上限的文件无法送达，因此分卷上限一律钳制到这里。
+# 超过该上限的文件无法送达。
 FILE_INLINE_MAX_BYTES = 48 * _MB
+
+# 单卷目标大小上限。比硬上限留出余量（同时覆盖 base64 膨胀后的请求体），
+# 配置值超过它或填 0（不限制）一律按它处理，避免拆出的卷仍卡在边缘发不出去。
+MAX_PART_BYTES = 40 * _MB
 
 
 @dataclass(slots=True)
@@ -76,15 +86,15 @@ def _safe_int(value: Any, default: int = 0) -> int:
 
 
 def effective_part_bytes(mb: Any, default: int = 40) -> int:
-    """把配置的单卷上限（MB）换算成字节，并钳制到可内联发送的上限。
+    """把配置的单卷上限（MB）换算成字节，并钳制到单卷目标上限。
 
-    ``0``（配置里表示不限制）与超过 :data:`FILE_INLINE_MAX_BYTES` 的取值都按
-    48 MB 处理：跨容器时只有 base64 内联能送达，超过上限的文件发了也会失败，
-    不如提前按页拆卷。
+    ``0``（配置里表示不限制）与超过 :data:`MAX_PART_BYTES`（40 MB）的取值都按
+    40 MB 处理：旧版本默认值 50 MB 也会按 40 MB 生效，避免拆出的卷太大或卡在
+    base64 内联边缘发不出去。
     """
     raw = max(0, _safe_int(mb, default)) * _MB
-    if raw <= 0 or raw > FILE_INLINE_MAX_BYTES:
-        return FILE_INLINE_MAX_BYTES
+    if raw <= 0 or raw > MAX_PART_BYTES:
+        return MAX_PART_BYTES
     return raw
 
 
@@ -149,11 +159,12 @@ def produce_outputs(
         pdf_dir = work_dir / "pdf"
         pdf_dir.mkdir(parents=True, exist_ok=True)
         try:
-            pdfs = build_pdfs(
+            pdfs = build_pdfs_adaptive(
                 image_paths,
                 pdf_dir,
                 stem,
                 max_bytes=effective_part_bytes(settings.pdf_max_mb, 40),
+                log=log,
             )
         except PdfBuildError:
             raise
