@@ -16,6 +16,7 @@ class AlbumInfo:
     authors: list[str]
     page_count: int
     chapter_count: int
+    source: str = "JM"
 
 
 @dataclass(slots=True)

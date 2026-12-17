@@ -1,28 +1,33 @@
 # astrbot_plugin_jmcomic
 
-AstrBot 插件：发一个 JM 号码，机器人先回复查询到的名称，然后用 QQ 合并转发发送图片、单独发送合成好的 PDF。
+AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词），机器人先回复查询到的名称，然后用 QQ 合并转发发送图片、单独发送合成好的 PDF。
 
-底层直接使用开源的 [jmcomic](https://github.com/hect0x7/JMComic-Crawler-Python) 库（MIT），本插件只负责把它包成 AstrBot 指令，并处理 QQ 侧的发送形态。
+底层直接使用开源的 [jmcomic](https://github.com/hect0x7/JMComic-Crawler-Python) 库（MIT）；哔咔数据源只依赖 Python 标准库（`urllib`），不额外增加依赖。本插件负责把它包成 AstrBot 指令，并处理 QQ 侧的发送形态。
 
 ## 功能
 
 - **先名称、后内容**：查询成功先回一条文字（号码 / 名称 / 作者 / 章节 / 页数），再开始下载。
-- **图片走合并转发**：按页切片（默认 8 页一条），每条合并转发一个卡片，避免刷屏。
-- **PDF 单独发送**：整本合成一个 PDF 作为文件消息发出；超过大小上限自动按页对半拆卷。
+- **双数据源**：JM（`/jm`）与哔咔 Picacomic（`/pica`）共用同一条交付链路：合并转发图片 → 单独发 PDF。
+- **图片走合并转发**：按页切片（默认 8 页一条），每条合并转发一个卡片，避免刷屏；发送前统一压成宽度不超过 1080 的 JPEG 缩略图，降低单条消息体积。
+- **PDF 单独发送**：整本合成一个 PDF 作为文件消息发出；超过大小上限自动按页对半拆卷。页面文件段 / 本地路径上传都失败时会改用 `base64://` 交给 OneBot 兜底。
 - **访问白名单**：可指定只允许某些群号 / QQ 号使用，留空不限制。
 - **网络自检**：`/jmnet` 并发探测发布页、跳转页、网页/接口域名，给出「是否需要代理」的结论。
-- **登录内容**：配置里填登录 Cookie 后可下载仅登录可见的作品（Cookie 不写日志）。
+- **登录内容**：配置里填登录 Cookie 后可下载仅登录可见的 JM 作品（Cookie 不写日志）；哔咔通过账号密码换取 token 并缓存，失效自动重登。
 - **排队与清理**：同时下载数量可调（默认 1），超出的请求提示「已排队」；超过 24 小时的遗留临时目录自动清理。
 
 ## 指令
 
 | 指令 | 说明 |
 | --- | --- |
-| `/jm 号码`（别名 `/禁漫`） | 查询并发送，群聊 / 私聊都可用 |
+| `/jm 号码`（别名 `/禁漫`） | 查询并下载 JM 作品，群聊 / 私聊都可用 |
 | `/jm号码`（无空格，如 `/jm422866`） | 同上；也支持 `/禁漫422866` |
 | 私聊直接发纯数字 | 默认开启，可在配置里关闭（群聊不响应裸数字，避免误触发） |
-| `/jmhelp` | 查看用法与当前配置摘要 |
-| `/jmnet` | 网络自检：各入口是否可达、HTTP 状态码 |
+| `/pica 关键词`（别名 `/哔咔`） | 搜索哔咔作品，返回作品 ID、标题、作者与点赞数 |
+| `/pica <24 位作品 ID>` | 查询并下载哔咔作品；也支持 `/pica<ID>` 无空格写法与 `/pica <分享链接>` |
+| 私聊直接发 24 位十六进制 ID | 与 JM 纯数字共用 `plain_id_in_private` 开关（群聊不响应） |
+| `/picahelp` | 查看哔咔用法、账号/代理/发送设置 |
+| `/jmhelp` | 查看 JM 用法与当前配置摘要 |
+| `/jmnet` | JM 网络自检：各入口是否可达、HTTP 状态码 |
 
 发送顺序固定为：**文字（名称）→ 合并转发（图片）→ 文件（PDF）**。
 
@@ -45,7 +50,7 @@ AstrBot 插件：发一个 JM 号码，机器人先回复查询到的名称，�
    ```
 
 3. 在 WebUI 插件页重载插件，或重启 AstrBot。
-4. 先在允许的会话里发 `/jmnet` 看网络，再发 `/jm 422866` 试跑。
+4. 先在允许的会话里发 `/jmnet` 看网络，再发 `/jm 422866` 试跑；哔咔先填 `pica` 分组的账号密码，发 `/picahelp` 确认账号已配置。
 
 ## 是否需要开代理？
 
@@ -66,6 +71,15 @@ AstrBot 插件：发一个 JM 号码，机器人先回复查询到的名称，�
 - AstrBot 跑在 Docker 里时，`proxy_url` 不能写 `127.0.0.1`（那是容器自己），要写宿主机局域网 IP，例如 `http://192.168.1.10:7890`，并确认代理客户端开启了「允许局域网连接」（Allow LAN）。
 - `proxy_url` 留空时，jmcomic 会退回到读取容器的 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量；都没有才真正直连。
 
+## 哔咔（Picacomic）
+
+哔咔所有接口（包括图片下载）都要求登录态，必须先填账号密码：
+
+- 在配置的 `pica` 分组填 `account`（pica.life 的注册邮箱）和 `password`。
+- 账号密码只用于调用 `/auth/sign-in` 换取 token；token 缓存在 `data/plugin_data/astrbot_plugin_jmcomic/pica_token.json`（不存密码），接口返回 401 时自动重新登录一次。
+- 网络：实测 `picaapi.picacomic.com` 国内可直连，一般无需代理；需要时单独填 `pica.proxy_url`（仅支持 `http://`，不会沿用 JM 的 `network.proxy_url`）。
+- 用法：`/pica 关键词` 搜索 → 复制作品 ID → `/pica <ID>` 下载整本；也可以直接发分享链接或私聊发 24 位 ID。
+
 ## 配置
 
 配置文件在 AstrBot WebUI 的插件配置页，分组如下。
@@ -74,7 +88,7 @@ AstrBot 插件：发一个 JM 号码，机器人先回复查询到的名称，�
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `plain_id_in_private` | `true` | 私聊里单独发数字即触发；群聊始终要 `/jm 号码` |
+| `plain_id_in_private` | `true` | 私聊里单独发数字（JM 号码）或 24 位十六进制 ID（哔咔作品 ID）即触发；群聊始终要 `/jm 号码` 或 `/pica ID` |
 | `max_concurrent` | `1` | 同时处理的漫画数量（1–3）；超出的请求会排队，轮到自动开始 |
 
 ### delivery
@@ -83,7 +97,7 @@ AstrBot 插件：发一个 JM 号码，机器人先回复查询到的名称，�
 | --- | --- | --- |
 | `send_images` | `true` | 是否合并转发图片 |
 | `send_pdf` | `true` | 是否单独发送 PDF |
-| `pages_per_forward` | `8` | 每条合并转发包含的页数（1–50）。页数多或风控严时调小 |
+| `pages_per_forward` | `8` | 每条合并转发包含的页数（1–50）；发送前会压成宽 1080 JPEG 缩略图，页数多或风控严时仍建议调小 |
 | `pdf_max_mb` | `50` | 单卷 PDF 上限（MB），`0` 不限制。超限按页对半拆卷成多个文件 |
 | `send_interval` | `1` | 相邻两条发送的间隔秒数 |
 | `max_pages` | `0` | 单本页数上限，`0` 不限制。超限会先回复名称再拒绝下载 |
@@ -100,6 +114,14 @@ AstrBot 插件：发一个 JM 号码，机器人先回复查询到的名称，�
 | `image_threads` | `8` | 图片下载并发数（1–32），NAS 建议 6–10 |
 | `photo_threads` | `2` | 章节下载并发数（1–16）；越大越快但更容易被站点限流 |
 | `retry_times` | `3` | 请求重试次数（1–10） |
+
+### pica
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `account` | 空 | 哔咔账号（pica.life 注册邮箱），仅用于换取登录 token |
+| `password` | 空 | 哔咔密码，只保存在插件配置里，不写日志 |
+| `proxy_url` | 空 | 哔咔专用代理（可选），仅支持 `http://host:port`，不沿用 JM 的代理；留空直连（有环境变量代理则沿用） |
 
 ### access
 
@@ -118,27 +140,29 @@ AstrBot 插件：发一个 JM 号码，机器人先回复查询到的名称，�
 
 ```text
 用户消息
-  └─ /jm 422866（或私聊裸数字）
-       ├─ parse_album_id → 号码
-       ├─ JmService.fetch_album（线程池）→ 回复名称/作者/章节/页数
-       ├─ JmService.download（线程池）
-       │    ├─ jmcomic 下载本站图片到 work/<作业号>/<专辑>/<章节>/
-       │    ├─ 收集成功记录，按章节 index + 图片 index 排序
-       │    └─ img2pdf 合成 PDF（超出 pdf_max_mb 自动拆卷）
-       ├─ 每条合并转发：1 个 Node（文字头 + N 张 base64 图片）
-       ├─ 每个 PDF：File 消息段发送，失败时退回 OneBot upload_group_file / upload_private_file
-       └─ 清理 work/<作业号>/
+  ├─ /jm 422866（或私聊裸数字）
+  │    └─ JmService（jmcomic）→ 查询 → 下载 → 合成 PDF
+  └─ /pica 关键词 / /pica <24 位 ID> / 私聊裸 24 位 ID
+       ├─ 关键词：PicaService.search（带签名与 token）→ 回复搜索结果列表
+       └─ ID：PicaService.fetch_comic → 回复名称/作者/章节/页数
+            └─ PicaService.download（逐章拉图片列表，线程池下载，尾字节改写 MD5）→ 合成 PDF
+  ↓ 统一交付
+  ├─ 每条合并转发：1 个 Node（文字头 + N 张 1080px JPEG 缩略图）
+  ├─ 每个 PDF：File 消息段 → OneBot 本地路径 → OneBot base64:// 兜底
+  └─ 清理 work/<作业号>/
 ```
 
 几个实现细节：
 
-- 阻塞操作（查询、下载、转 PDF）都在 `asyncio.to_thread` 里跑，不卡事件循环。
+- 阻塞操作（查询、下载、转 PDF、生成缩略图）都在 `asyncio.to_thread` 里跑，不卡事件循环。
 - 同一会话同时只处理一个任务，重复发号码会提示等待。
-- 不同会话共享 `max_concurrent` 个下载名额；名额满了会先提示「已排队」，轮到后自动开始。
+- 不同会话共享 `max_concurrent` 个下载名额（JM 与哔咔共用）；名额满了会先提示「已排队」，轮到后自动开始。
+- 合并转发发送前会把每页转成最长边宽度不超过 1080 的 JPEG（质量 80）存到 `work/<作业号>/forward/`；压缩后没有更小就回退原图。PDF 仍用原图。
 - 生成的 PDF 会校验文件头（`%PDF-`）与最小体积，校验不过按生成失败处理，不会把坏文件发给用户。
 - 每次开始下载前清理 `work/` 下超过 `stale_hours` 的旧任务目录（进程被强杀留下的）。
 - 下载失败不中断：能下多少发多少，最后补一条「有 N 章 / N 页失败」的提示。
 - PDF 发送失败的文件会挪到 `data/plugin_data/astrbot_plugin_jmcomic/failed/`，并在回复里给出服务器路径，不会被清理掉。
+- 哔咔 token 缓存在 `data/plugin_data/astrbot_plugin_jmcomic/pica_token.json`（只存 token 与账号，不存密码）；请求返回 401 / 1005 / 1008 时自动重登并重试一次。
 - 临时文件默认发完即删；工作目录在 `data/plugin_data/astrbot_plugin_jmcomic/work/`。
 
 ## 常见问题
@@ -146,7 +170,8 @@ AstrBot 插件：发一个 JM 号码，机器人先回复查询到的名称，�
 **发送 PDF 时失败 / 没有收到文件**
 
 - QQ 对群文件、私聊文件的大小和频率都有限制，先看 `pdf_max_mb` 是否过大（建议 30–50）。
-- 插件先走 AstrBot 文件消息段，失败会退回 OneBot 的 `upload_group_file` / `upload_private_file` 接口；两者都失败时会在回复里给出保留路径，日志里有异常栈。
+- 发送顺序：页面文件消息段 → OneBot `upload_group_file` / `upload_private_file`（本地路径）→ OneBot 上传接口传 `base64://`（上限 48MB）。全部失败时文件会保留到 `failed/`，回复里给出服务器路径，日志里有异常摘要。
+- **NapCat 与 AstrBot 不在同一容器 / 主机时**，NapCat 读不到 AstrBot 的 `/AstrBot/data/...` 路径，会报 `ENOENT: no such file or directory, realpath '/AstrBot/data/...'`。在 AstrBot 配置里设置 `callback_api_base` 为 NapCat 能访问到的 AstrBot 地址（例如 `http://astrbot:6185` 或局域网 IP:端口），插件会改用 HTTP 下载链接，不再依赖共享文件系统。不设置时只能靠 base64 兜底。
 - 部分 OneBot 实现（NapCat / Lagrange 版本差异）对私聊文件支持不一致。群聊优先测试。
 
 **`/jmnet` 全是 ❌**
@@ -159,10 +184,18 @@ AstrBot 插件：发一个 JM 号码，机器人先回复查询到的名称，�
 - `html` 客户端要先访问发布页拿到当前可用域名，进程内会缓存，后续查询恢复正常速度。
 - 如果嫌慢，可以配置 `domain_list` 直接指定一个可用域名跳过解析。
 
-**合并转发发送失败**
+**合并转发发送失败 / 部分失败（retcode 100，QQ 未返回回执）**
 
-- 图片过多时 NapCat 可能拒收超大请求，把 `pages_per_forward` 调小（如 5–8）。
-- 卡片内容会以 base64 形式经 OneBot 上报，单条过大时更容易超时。
+- 合并转发会把图片 base64 内联进单次请求，原图直接 8 张一条往往过大。本版本起发送前统一压成宽 1080 的 JPEG 缩略图（质量 80），单条体积大约降到原来的三分之一到五分之一，PDF 不受影响。
+- 仍然失败时把 `pages_per_forward` 调小（如 5–6），或确认机器人账号未被风控。
+- 发送日志里会分别记录成功与失败条数：`合并转发：成功 N 条，失败 M 条`。
+
+**哔咔相关报错**
+
+- 未配置账号：`/picahelp` 显示「未配置」时，到插件配置的 `pica` 分组填邮箱和密码。
+- 登录失败 / 401 / 1005：账号密码错误或被封禁；token 过期会自动重登一次，仍失败请核对账号。
+- 没找到作品：确认 24 位 ID 是否完整（从 `/pica 关键词` 结果里复制），或换用 `/pica <分享链接>`。
+- 下载图片失败：检查 `pica.proxy_url` 是否填了 `http://` 代理，国内一般可直连。
 
 **插件加载失败，提示缺依赖**
 
@@ -180,7 +213,7 @@ ruff format .
 ruff check .
 ```
 
-当前测试 50 项，覆盖号码解析、Cookie 解析、文件名清理、合并转发分片、PDF 拆卷与校验、下载结果排序、option 映射、异常翻译、失败清理、遗留目录清理、配置 schema 与日志规范。
+当前测试 74 项，覆盖号码 / 哔咔 ID 解析、Cookie 解析、文件名清理、合并转发分片与缩略图转换、PDF 拆卷与校验、下载结果排序、option 映射、异常翻译、失败清理、遗留目录清理、哔咔签名 / 登录态 / 服务层、配置 schema 与日志规范。
 
 ```text
 astrbot_plugin_jmcomic/
@@ -189,7 +222,14 @@ astrbot_plugin_jmcomic/
 │  ├─ models.py         # 数据结构（AlbumInfo / PageRef / PreparedAlbum 等）
 │  ├─ utils.py          # 纯函数：号码解析、文件名清理、摘要、分片
 │  ├─ service.py        # jmcomic 封装：查询、下载、网络自检
+│  ├─ forward.py        # 合并转发缩略图（1080px JPEG）
 │  └─ pdf.py            # img2pdf 封装与自动拆卷
+├─ pica/
+│  ├─ constants.py      # 哔咔 API 密钥与版本头
+│  ├─ client.py         # HMAC 签名 + urllib 请求 / 图片下载
+│  ├─ auth.py           # 账号登录、token 缓存与自动重登
+│  ├─ utils.py          # 哔咔 ID / 链接解析、搜索结果与摘要格式化
+│  └─ service.py        # 搜索、查详情、下载、合成 PDF
 ├─ _conf_schema.json    # WebUI 配置 schema
 ├─ metadata.yaml
 ├─ requirements.txt

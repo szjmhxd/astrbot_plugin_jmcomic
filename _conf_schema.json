@@ -8,7 +8,7 @@
         "description": "私聊直接发号码触发",
         "type": "bool",
         "default": true,
-        "hint": "开启后，私聊里单独发送一串数字（如 422866）就会开始查询并下载；群聊里始终需要 /jm 号码，避免误触发。"
+        "hint": "开启后，私聊里单独发送一串数字（JM 号码，如 422866）或 24 位十六进制 ID（哔咔作品 ID）就会开始查询并下载；群聊里始终需要 /jm 号码 或 /pica ID，避免误触发。"
       },
       "max_concurrent": {
         "description": "同时处理的漫画数量",
@@ -39,7 +39,7 @@
         "description": "每条合并转发包含页数",
         "type": "int",
         "default": 8,
-        "hint": "取值 1-50。数值越大单条消息体积越大；页数多或群聊风控严格时调小。"
+        "hint": "取值 1-50。发送前会把每张图压成宽 1080 的 JPEG 缩略图再内联，但页数越多单条体积仍越大；页数多或群聊风控严格时调小。"
       },
       "pdf_max_mb": {
         "description": "单卷 PDF 大小上限（MB）",
@@ -117,6 +117,31 @@
         "type": "int",
         "default": 3,
         "hint": "取值 1-10。网络不稳定时调大，但会延长失败等待时间。"
+      }
+    }
+  },
+  "pica": {
+    "type": "object",
+    "description": "哔咔（Picacomic）",
+    "hint": "哔咔所有接口（包括图片）都需要登录 token，必须先填写哔咔账号密码；token 会自动缓存并在失效时重登，密码不会写入日志。",
+    "items": {
+      "account": {
+        "description": "哔咔账号（邮箱）",
+        "type": "string",
+        "default": "",
+        "hint": "在 pica.life 注册的账号邮箱，仅用于换取登录 token。"
+      },
+      "password": {
+        "description": "哔咔密码",
+        "type": "string",
+        "default": "",
+        "hint": "只保存在插件配置里，不会写进日志；若把配置分享给别人请先清空。"
+      },
+      "proxy_url": {
+        "description": "哔咔专用代理（可选）",
+        "type": "string",
+        "default": "",
+        "hint": "留空则直连（容器里若设置了 HTTP_PROXY/HTTPS_PROXY 会沿用）。国内一般可直连 picaapi.picacomic.com；需要时填 http://host:port，不支持 socks。不会沿用 JM 的代理。"
       }
     }
   },
