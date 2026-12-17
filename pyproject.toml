@@ -1,0 +1,7 @@
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+# 插件在消息处理、配置读取、单个作品下载这些边界上必须兜底捕获，否则一条异常请求就会打断整个流程。
+extend-ignore = ["BLE001", "S110"]

@@ -1,0 +1,113 @@
+"""纯函数工具：号码解析、文件名清理、摘要文案、合并转发分片。"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+
+from .models import ForwardCard, PageRef
+
+# 指令前缀：/jm、!jm、禁漫 等；后面跟号码
+_CMD_PREFIX_RE = re.compile(r"^[/!#]?(?:jm|j\s*m|禁漫)\s*", re.IGNORECASE)
+_ID_RE = re.compile(r"^[Jj]?[Mm]?[-_#\s]*(\d{1,10})$")
+
+_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_WHITESPACE_RE = re.compile(r"\s+")
+_RESERVED_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *{f"COM{i}" for i in range(1, 10)},
+    *{f"LPT{i}" for i in range(1, 10)},
+}
+
+
+def parse_album_id(text: str) -> str | None:
+    """从消息文本中解析 JM 号码。
+
+    支持 ``422866``、``JM422866``、``/jm 422866``、``/禁漫 422866``。
+    只接受整段文本（去掉指令前缀后）就是号码的情况，避免把聊天里的普通数字误判成车号。
+    """
+    if not text:
+        return None
+    stripped = str(text).strip()
+    if not stripped:
+        return None
+    body = _CMD_PREFIX_RE.sub("", stripped, count=1).strip()
+    match = _ID_RE.match(body)
+    if match is None:
+        return None
+    aid = int(match.group(1))
+    if aid <= 0:
+        return None
+    return str(aid)
+
+
+def sanitize_filename(text: str, max_len: int = 80) -> str:
+    """清理成 Windows / Linux 都能落盘的文件名片段。"""
+    raw = str(text or "")
+    cleaned = _INVALID_FILENAME_CHARS.sub("_", raw)
+    cleaned = re.sub(r"_+", "_", cleaned)
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip(" .")
+    if not cleaned:
+        cleaned = "未命名"
+    if cleaned.upper() in _RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rstrip(" .")
+    return cleaned or "未命名"
+
+
+def shorten(text: str, limit: int = 48) -> str:
+    """把长标题截断成适合放进转发卡片头部的长度。"""
+    value = _WHITESPACE_RE.sub(" ", str(text or "")).strip()
+    if len(value) <= limit:
+        return value
+    return value[: max(1, limit - 1)].rstrip() + "…"
+
+
+def format_album_summary(info: object) -> str:
+    """把 AlbumInfo 排成回复给用户的文字。"""
+    name = shorten(getattr(info, "name", "") or "（无标题）", 120)
+    authors = getattr(info, "authors", []) or []
+    author_text = "、".join(str(a) for a in authors[:3] if str(a).strip()) or "未知"
+    if len(authors) > 3:
+        author_text += " 等"
+    requested = getattr(info, "requested_id", "")
+    page_count = int(getattr(info, "page_count", 0) or 0)
+    chapter_count = int(getattr(info, "chapter_count", 0) or 1)
+    return (
+        f"📖 JM{requested}\n"
+        f"名称：{name}\n"
+        f"作者：{author_text}\n"
+        f"章节：{chapter_count} 章 · 共 {page_count} 页"
+    )
+
+
+def plan_forward_cards(
+    pages: Sequence[PageRef],
+    pages_per_card: int,
+    album_title: str = "",
+    total_pages: int = 0,
+) -> list[ForwardCard]:
+    """把已下载的图片按每卡 N 页切片，供合并转发逐条发送。
+
+    卡片头部包含：标题、页范围；若整卡都来自同一章节，再补上章节名。
+    """
+    per = max(1, int(pages_per_card or 1))
+    total = int(total_pages or len(pages))
+    title = shorten(album_title, 40)
+    cards: list[ForwardCard] = []
+    for start in range(0, len(pages), per):
+        chunk = list(pages[start : start + per])
+        if not chunk:
+            continue
+        head = f"📖 {title + ' · ' if title else ''}第 {start + 1}-{start + len(chunk)} 页 / 共 {total} 页"
+        chapter_titles = {p.chapter_title.strip() for p in chunk if p.chapter_title.strip()}
+        if len(chapter_titles) == 1:
+            chapter_title = shorten(chapter_titles.pop(), 40)
+            if chapter_title and chapter_title != title:
+                head += f"\n{chapter_title}"
+        cards.append(ForwardCard(header=head, paths=[p.path for p in chunk]))
+    return cards

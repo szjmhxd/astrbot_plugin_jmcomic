@@ -1,0 +1,125 @@
+{
+  "basic": {
+    "type": "object",
+    "description": "基础设置",
+    "hint": "触发方式相关。",
+    "items": {
+      "plain_id_in_private": {
+        "description": "私聊直接发号码触发",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后，私聊里单独发送一串数字（如 422866）就会开始查询并下载；群聊里始终需要 /jm 号码，避免误触发。"
+      }
+    }
+  },
+  "delivery": {
+    "type": "object",
+    "description": "发送设置",
+    "hint": "合并转发图片、单独发送 PDF 以及体积控制。",
+    "items": {
+      "send_images": {
+        "description": "合并转发发送图片",
+        "type": "bool",
+        "default": true,
+        "hint": "下载完后用 QQ 合并转发把图片分组发出（按页切片，每片一条合并转发）。"
+      },
+      "send_pdf": {
+        "description": "单独发送 PDF 文件",
+        "type": "bool",
+        "default": true,
+        "hint": "把本子所有图片合成 PDF，作为文件消息单独发送。"
+      },
+      "pages_per_forward": {
+        "description": "每条合并转发包含页数",
+        "type": "int",
+        "default": 8,
+        "hint": "取值 1-50。数值越大单条消息体积越大；页数多或群聊风控严格时调小。"
+      },
+      "pdf_max_mb": {
+        "description": "单卷 PDF 大小上限（MB）",
+        "type": "int",
+        "default": 50,
+        "hint": "0 表示不限制。超过上限时按页对半拆分，产出多个 PDF 分卷发送，避免超过 QQ 文件大小限制。"
+      },
+      "send_interval": {
+        "description": "相邻消息间隔（秒）",
+        "type": "int",
+        "default": 1,
+        "hint": "合并转发与 PDF 每条之间的发送间隔，降低被 QQ 限流的概率。"
+      },
+      "max_pages": {
+        "description": "单本页数上限",
+        "type": "int",
+        "default": 0,
+        "hint": "0 表示不限制。超过上限的作品在回复名称后直接拒绝下载，防止一次任务拖垮 NAS 或占满磁盘。"
+      }
+    }
+  },
+  "network": {
+    "type": "object",
+    "description": "网络与代理",
+    "hint": "JM 域名在国内直连时好时坏：实测网页客户端（html）直连可用，接口客户端（api）多数域名不通；代理可用但节点地区受限时会返回 403。用 /jmnet 自检。",
+    "items": {
+      "client_impl": {
+        "description": "客户端类型",
+        "type": "string",
+        "options": [
+          "html",
+          "api"
+        ],
+        "default": "html",
+        "hint": "html 走网页端，实测国内直连可用（首次查询需解析入口，约 30 秒，之后走缓存）；api 走移动端接口，通常需要良好代理。"
+      },
+      "proxy_url": {
+        "description": "代理地址",
+        "type": "string",
+        "default": "",
+        "hint": "可选。留空则直连（若容器里设置了 HTTP_PROXY/HTTPS_PROXY 环境变量则沿用）。格式如 http://192.168.1.10:7890 或 socks5://192.168.1.10:1080；容器内不要写 127.0.0.1。"
+      },
+      "domain_list": {
+        "description": "自定义域名",
+        "type": "list",
+        "default": [],
+        "hint": "可选。每项一个域名（如 18comic.vip 或 www.cdnaspa.vip），留空由 jmcomic 自动获取。域名失效时可手动指定。"
+      },
+      "image_threads": {
+        "description": "图片下载并发数",
+        "type": "int",
+        "default": 8,
+        "hint": "取值 1-32。NAS 性能有限建议 6-10，过大容易被 JM 限流或占用带宽。"
+      },
+      "retry_times": {
+        "description": "请求重试次数",
+        "type": "int",
+        "default": 3,
+        "hint": "取值 1-10。网络不稳定时调大，但会延长失败等待时间。"
+      }
+    }
+  },
+  "access": {
+    "type": "object",
+    "description": "访问控制",
+    "hint": "不填则所有会话可用。建议只开放给自己的私聊或指定群。",
+    "items": {
+      "allowed_sessions": {
+        "description": "允许使用的会话白名单",
+        "type": "list",
+        "default": [],
+        "hint": "填写群号或 QQ 号（也支持 unified_msg_origin）。留空表示不限制。不在名单内的会话发送号码不会触发下载。"
+      }
+    }
+  },
+  "advanced": {
+    "type": "object",
+    "description": "高级设置",
+    "hint": "排障用。",
+    "items": {
+      "keep_files": {
+        "description": "保留临时文件",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后不删除下载的图片与生成的 PDF，便于排障；路径在 plugindata/astrbot_plugin_jmcomic/work 下，记得定期清理。"
+      }
+    }
+  }
+}
