@@ -21,7 +21,6 @@ import asyncio
 import base64
 import shutil
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +29,6 @@ from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import File, Image, Node, Nodes, Plain
 from astrbot.api.star import Context, Star, StarTools
 
-from .jm.forward import prepare_card_images
 from .jm.models import AlbumInfo, PreparedAlbum
 from .jm.service import JmService, JmSettings, cleanup_stale_work_dirs, friendly_error
 from .jm.utils import format_album_summary, parse_album_id, plan_forward_cards, shorten
@@ -43,7 +41,7 @@ from .pica.utils import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_jmcomic"
-PLUGIN_VERSION = "v1.2.0"
+PLUGIN_VERSION = "v1.3.0"
 
 # 合并转发节点里的发送者昵称；JM 用固定昵称，哔咔按来源显示。
 FORWARD_NICKNAME = "JM"
@@ -107,6 +105,7 @@ class JmComicPlugin(Star):
             send_pdf=send_pdf,
             build_pdf=send_pdf,
             pages_per_forward=as_int(self._opt("delivery", "pages_per_forward", 8), 8, 1, 50),
+            forward_max_mb=as_int(self._opt("delivery", "forward_max_mb", 3), 3, 0, 50),
             send_interval=as_int(self._opt("delivery", "send_interval", 1), 1, 0, 30),
             pdf_max_mb=as_int(self._opt("delivery", "pdf_max_mb", 50), 50, 0, 2048),
             max_pages=as_int(self._opt("delivery", "max_pages", 0), 0, 0, 100000),
@@ -202,24 +201,17 @@ class JmComicPlugin(Star):
     ) -> tuple[int, int]:
         """把图片按批用合并转发发出。返回 (成功条数, 失败条数)。
 
-        合并转发会把图片 base64 内联进单次请求，原图直接 8 张一条往往过大
-        （QQ 不返回回执、retcode 100）。发送前统一压成宽度不超过 1080 的 JPEG，
-        PDF 仍用原图不受影响。
+        不压缩画质：每张都用下载下来的原图。单条请求体过大时改成拆成更多条：
+        每张卡同时受「页数上限 pages_per_forward」和「原图总量上限
+        forward_max_mb」约束，任一超限就另起一条合并转发。
         """
-        thumb_dir = Path(prepared.work_dir) / "forward"
-        try:
-            card_paths = await asyncio.to_thread(prepare_card_images, prepared.pages, thumb_dir)
-        except Exception:
-            logger.warning("[jmcomic] 生成合并转发缩略图失败，改用原图", exc_info=True)
-            card_paths = [p.path for p in prepared.pages]
-        card_pages = [
-            replace(page, path=path) for page, path in zip(prepared.pages, card_paths, strict=False)
-        ]
+        max_bytes = max(0, int(settings.forward_max_mb or 0)) * 1024 * 1024
         cards = plan_forward_cards(
-            card_pages,
+            prepared.pages,
             settings.pages_per_forward,
             album_title=info.name,
             total_pages=len(prepared.pages),
+            max_bytes=max_bytes,
         )
         try:
             self_id = str(event.get_self_id() or "")
@@ -360,6 +352,12 @@ class JmComicPlugin(Star):
                 await runner()
         finally:
             self._busy.discard(umo)
+
+    @staticmethod
+    def _forward_config_text(settings: JmSettings) -> str:
+        state = "开" if settings.send_images else "关"
+        limit = f"{settings.forward_max_mb} MB" if settings.forward_max_mb > 0 else "不限"
+        return f"{state}，每条最多 {settings.pages_per_forward} 页 / 原图上限 {limit}"
 
     @staticmethod
     def _download_start_lines(settings: JmSettings) -> list[str]:
@@ -726,8 +724,7 @@ class JmComicPlugin(Star):
             "当前配置：",
             f"• 账号：{account_state}",
             f"• 代理：{proxy_state}",
-            f"• 合并转发图片：{'开' if settings.send_images else '关'}"
-            + f"，每条 {settings.pages_per_forward} 页",
+            f"• 合并转发图片：{self._forward_config_text(settings)}",
             f"• 单独发送 PDF：{'开' if settings.send_pdf else '关'}"
             + f"，单卷上限 {settings.pdf_max_mb} MB（0 为不限制）",
             "• 网络：哔咔接口 picaapi.picacomic.com，国内一般可直连",
@@ -753,8 +750,7 @@ class JmComicPlugin(Star):
             f"• 代理：{proxy_state}",
             f"• Cookie：{'已配置' if settings.cookies.strip() else '未配置（仅登录可见的内容会失败）'}",
             f"• 同时下载：{settings.max_concurrent} 个任务",
-            f"• 合并转发图片：{'开' if settings.send_images else '关'}"
-            + f"，每条 {settings.pages_per_forward} 页",
+            f"• 合并转发图片：{self._forward_config_text(settings)}",
             f"• 单独发送 PDF：{'开' if settings.send_pdf else '关'}"
             + f"，单卷上限 {settings.pdf_max_mb} MB（0 为不限制）",
         ]

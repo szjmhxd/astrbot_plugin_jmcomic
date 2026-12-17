@@ -45,6 +45,7 @@ class JmSettings:
     send_pdf: bool = True
     build_pdf: bool = True
     pages_per_forward: int = 8
+    forward_max_mb: int = 3
     send_interval: int = 1
     pdf_max_mb: int = 50
     max_pages: int = 0

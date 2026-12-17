@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -147,6 +148,51 @@ class PlanForwardCardsTest(unittest.TestCase):
         self.assertEqual(plan_forward_cards([], 10), [])
         cards = plan_forward_cards(self._pages(3), 0)
         self.assertEqual(len(cards), 3)
+
+    def test_size_budget_splits_into_more_cards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pages = []
+            for i in range(1, 6):
+                path = root / f"{i}.jpg"
+                path.write_bytes(b"x" * 4)
+                pages.append(
+                    PageRef(path=path, chapter_index=1, chapter_title="第1话", page_index=i)
+                )
+            # 每页 4 字节，预算 10 字节 → 每卡最多 2 页 → [2, 2, 1]
+            cards = plan_forward_cards(pages, 8, album_title="标题", total_pages=5, max_bytes=10)
+            self.assertEqual([len(c.paths) for c in cards], [2, 2, 1])
+            self.assertIn("第 1-2 页 / 共 5 页", cards[0].header)
+            self.assertIn("第 5-5 页 / 共 5 页", cards[2].header)
+            # 每卡原图总量都不超过预算
+            for card in cards:
+                self.assertLessEqual(sum(p.stat().st_size for p in card.paths), 10)
+
+    def test_single_page_larger_than_budget_sent_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = []
+            for index, size in enumerate((50, 3, 3), 1):
+                path = root / f"{index}.jpg"
+                path.write_bytes(b"x" * size)
+                paths.append(
+                    PageRef(path=path, chapter_index=1, chapter_title="", page_index=index)
+                )
+            cards = plan_forward_cards(paths, 8, max_bytes=10)
+            self.assertEqual([len(c.paths) for c in cards], [1, 2])
+
+    def test_size_budget_zero_keeps_page_limit_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = []
+            for index in range(1, 4):
+                path = root / f"{index}.jpg"
+                path.write_bytes(b"x" * 100)
+                paths.append(
+                    PageRef(path=path, chapter_index=1, chapter_title="", page_index=index)
+                )
+            cards = plan_forward_cards(paths, 2, max_bytes=0)
+            self.assertEqual([len(c.paths) for c in cards], [2, 1])
 
 
 if __name__ == "__main__":

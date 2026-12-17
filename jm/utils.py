@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from pathlib import Path
 
 from .models import ForwardCard, PageRef
 
@@ -102,29 +103,59 @@ def format_album_summary(info: object) -> str:
     )
 
 
+def _file_bytes(path: Path) -> int:
+    """取原图字节数；文件不存在（如离线单测的假路径）按 0 处理。"""
+    try:
+        return max(0, int(Path(path).stat().st_size))
+    except OSError:
+        return 0
+
+
 def plan_forward_cards(
     pages: Sequence[PageRef],
     pages_per_card: int,
     album_title: str = "",
     total_pages: int = 0,
+    max_bytes: int = 0,
 ) -> list[ForwardCard]:
-    """把已下载的图片按每卡 N 页切片，供合并转发逐条发送。
+    """把已下载的图片切片成合并转发卡片（不改画质，只拆条）。
+
+    两个上限任一触发就开下一张卡：
+    - ``pages_per_card``：每卡最多页数；
+    - ``max_bytes``：每卡原图总字节数上限（0 不限）。超过时自动拆成更多条合并转发，
+      单张原图本身就超过上限时也会单独成卡发送。
 
     卡片头部包含：标题、页范围；若整卡都来自同一章节，再补上章节名。
     """
     per = max(1, int(pages_per_card or 1))
     total = int(total_pages or len(pages))
+    budget = max(0, int(max_bytes or 0))
     title = shorten(album_title, 40)
     cards: list[ForwardCard] = []
-    for start in range(0, len(pages), per):
-        chunk = list(pages[start : start + per])
-        if not chunk:
-            continue
+
+    def build(chunk: list[PageRef], start: int) -> ForwardCard:
         head = f"📖 {title + ' · ' if title else ''}第 {start + 1}-{start + len(chunk)} 页 / 共 {total} 页"
         chapter_titles = {p.chapter_title.strip() for p in chunk if p.chapter_title.strip()}
         if len(chapter_titles) == 1:
             chapter_title = shorten(chapter_titles.pop(), 40)
             if chapter_title and chapter_title != title:
                 head += f"\n{chapter_title}"
-        cards.append(ForwardCard(header=head, paths=[p.path for p in chunk]))
+        return ForwardCard(header=head, paths=[p.path for p in chunk])
+
+    chunk: list[PageRef] = []
+    chunk_bytes = 0
+    start = 0
+    for index, page in enumerate(pages):
+        size = _file_bytes(page.path)
+        over_count = len(chunk) >= per
+        over_size = bool(budget and chunk and chunk_bytes + size > budget)
+        if chunk and (over_count or over_size):
+            cards.append(build(chunk, start))
+            chunk = []
+            chunk_bytes = 0
+            start = index
+        chunk.append(page)
+        chunk_bytes += size
+    if chunk:
+        cards.append(build(chunk, start))
     return cards
