@@ -4,15 +4,16 @@
 
 1. 用户发送号码（``/jm 422866``，或私聊里直接发数字）；
 2. 插件先查回名称/作者/页数并回复；
-3. 下载图片后，用 QQ 合并转发发送图片；
-4. 另把图片合成 PDF，作为文件单独发送。
+3. 按插件配置发送图片（合并转发或逐张）、密码（仅加密时）、PDF / 压缩包。
 
 哔咔侧额外支持 ``/pica <关键词>`` 搜索，再 ``/pica <24位ID>`` 下载整本。
 
 实现约束（与 AstrBot 插件规范对齐）：
 * 日志只从 ``astrbot.api.logger`` 导入，不碰标准库 logging；
 * 网络与下载等阻塞调用全部丢进 ``asyncio.to_thread``，不卡事件循环；
-* 临时文件写在插件数据目录 ``data/plugin_data/<插件名>/work`` 下，默认发完即删。
+* 运行数据写在插件数据目录 ``data/plugin_data/<插件名>/`` 下，默认发完即删；
+* 所有 Handler 都定义在 ``Star`` 子类中，由 AstrBot 自动发现，不使用已弃用的
+  ``@register`` 装饰器。
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from astrbot.api import logger
+from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import File, Image, Node, Nodes, Plain
 from astrbot.api.star import Context, Star, StarTools
@@ -43,7 +44,8 @@ from .pica.utils import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_jmcomic"
-PLUGIN_VERSION = "v1.4.2"
+# 与 metadata.yaml 的 version 保持一致（语义化版本，不带 v 前缀）。
+PLUGIN_VERSION = "2.0.0"
 
 # 合并转发节点里的发送者昵称；JM 用固定昵称，哔咔按来源显示。
 FORWARD_NICKNAME = "JM"
@@ -53,13 +55,13 @@ FORWARD_NICKNAME_PICA = "哔咔"
 class JmComicPlugin(Star):
     """JM 漫画下载：发号码 → 回名称 → 合并转发图片 + 单独发 PDF。"""
 
-    def __init__(self, context: Context, config: Any = None) -> None:
+    def __init__(self, context: Context, config: AstrBotConfig | None = None) -> None:
         super().__init__(context)
-        self.config = config or {}
+        self.config: Any = config if config is not None else {}
         self._busy: set[str] = set()
         self._download_sem: asyncio.Semaphore | None = None
         self._download_sem_limit = 0
-        logger.info("[jmcomic] 插件已加载，版本 %s", PLUGIN_VERSION)
+        logger.info("[jmcomic] 插件已加载，版本 v%s", PLUGIN_VERSION)
 
     # ------------------------------------------------------------------
     # 配置读取

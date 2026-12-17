@@ -1,0 +1,8 @@
+# GitHub / 插件市场源码压缩包只保留运行时与用户文档，排除开发配置和测试
+tests export-ignore
+tests/** export-ignore
+pyproject.toml export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore
+.ruff_cache export-ignore
+__pycache__ export-ignore

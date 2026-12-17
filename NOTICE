@@ -1,0 +1,67 @@
+第三方项目与许可声明 / Third-Party Notices
+==========================================
+
+本插件 astrbot_plugin_jmcomic 采用 MIT 许可证，完整文本见根目录 LICENSE。
+
+一、运行时依赖（通过 requirements.txt 安装，未随本仓库分发源码）
+--------------------------------------------------------------
+
+- JMComic-Crawler-Python (jmcomic)
+  https://github.com/hect0x7/JMComic-Crawler-Python
+  MIT License，版权归其作者所有。
+
+- img2pdf / Pillow / pypdf / cryptography / pyzipper / py7zr
+  各自遵循其上游许可证（均为开源许可），未随本仓库分发源码。
+
+二、参考并引用的开源实现
+------------------------
+
+- astrbot_plugin_pica
+  https://github.com/huashuiyue07/astrbot_plugin_pica
+  MIT License，Copyright (c) 2026 huashuiyue07
+
+  本插件 `pica/constants.py` 中的哔咔（Picacomic）API 签名材料与请求头常量
+  参考自该项目，并据此重新实现了 HMAC-SHA256 签名、登录态缓存与请求逻辑。
+  其更早的公开实现参考：zhenxun_plugin_pica
+  https://github.com/CCYellowStar2/zhenxun_plugin_pica
+
+  按 MIT 许可证要求，附上 astrbot_plugin_pica 的许可证文本：
+
+    MIT License
+
+    Copyright (c) 2026 huashuiyue07
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+三、设计思路与功能取舍的灵感来源
+--------------------------------
+
+以下项目仅作为功能设计、指令形态与 OneBot 发送方式的参考，未复制其源代码；
+在此向作者致谢：
+
+- astrbot_plugin_hikari_jmcomic
+  https://github.com/higashitaniyume/astrbot_plugin_hikari_jmcomic
+  `/jm` 指令与 JM 下载封装思路参考。
+
+- astrbot-plugin-jmdownloader
+  https://github.com/CLRedfield/astrbot-plugin-jmdownloader
+  MIT License，Copyright (c) 2026 Rosepineux
+  NapCat / OneBot 文件上传与发送兜底思路参考。
+
+如以上署名或引用方式有误，请通过仓库 Issue 联系调整。

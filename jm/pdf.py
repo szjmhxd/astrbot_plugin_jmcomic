@@ -111,9 +111,7 @@ def protect_pdf(path: Path, password: str, *, clear_metadata: bool = False) -> N
         raise PdfBuildError(f"PDF 加密失败：{type(exc).__name__}") from exc
 
 
-def _encode_jpeg_pages(
-    image_paths: Sequence[Path], tmp_dir: str | Path, quality: int
-) -> list[str]:
+def _encode_jpeg_pages(image_paths: Sequence[Path], tmp_dir: str | Path, quality: int) -> list[str]:
     """把图片逐张重编码为 RGB JPEG（跳过打不开的坏图），返回新文件路径列表。"""
     from PIL import Image
 
@@ -362,12 +360,28 @@ def _adaptive_range(
         out_path.unlink(missing_ok=True)
         middle = start + (end - start) // 2
         left = _adaptive_range(
-            paths, start, middle, out_dir, stem, max_bytes,
-            renderer, jpeg_renderer, ladder, log,
+            paths,
+            start,
+            middle,
+            out_dir,
+            stem,
+            max_bytes,
+            renderer,
+            jpeg_renderer,
+            ladder,
+            log,
         )
         right = _adaptive_range(
-            paths, middle, end, out_dir, stem, max_bytes,
-            renderer, jpeg_renderer, ladder, log,
+            paths,
+            middle,
+            end,
+            out_dir,
+            stem,
+            max_bytes,
+            renderer,
+            jpeg_renderer,
+            ladder,
+            log,
         )
         return left + right
     return [out_path]
@@ -400,8 +414,16 @@ def build_pdfs_adaptive(
     render_jpeg = jpeg_renderer or render_pdf_jpeg
 
     parts = _adaptive_range(
-        image_paths, 0, len(image_paths), out_dir, stem, max_bytes,
-        render, render_jpeg, quality_ladder, log,
+        image_paths,
+        0,
+        len(image_paths),
+        out_dir,
+        stem,
+        max_bytes,
+        render,
+        render_jpeg,
+        quality_ladder,
+        log,
     )
     if len(parts) == 1:
         final = out_dir / f"{stem}.pdf"

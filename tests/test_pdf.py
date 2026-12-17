@@ -108,8 +108,12 @@ class AdaptivePdfTest(unittest.TestCase):
         lossless = FakeRenderer(bytes_per_page=100)
         jpeg = FakeJpegRenderer({q: 10 for q in JPEG_QUALITY_LADDER})
         pdfs = build_pdfs_adaptive(
-            self.pages, self.out_dir, "T", max_bytes=400,
-            renderer=lossless, jpeg_renderer=jpeg,
+            self.pages,
+            self.out_dir,
+            "T",
+            max_bytes=400,
+            renderer=lossless,
+            jpeg_renderer=jpeg,
         )
         self.assertEqual(pdfs, [self.out_dir / "T.pdf"])
         self.assertEqual(jpeg.calls, [])
@@ -118,8 +122,13 @@ class AdaptivePdfTest(unittest.TestCase):
         lossless = FakeRenderer(bytes_per_page=100)  # 4 页无损 400
         jpeg = FakeJpegRenderer({95: 80, 85: 45, 75: 20})
         pdfs = build_pdfs_adaptive(
-            self.pages, self.out_dir, "T", max_bytes=200,
-            renderer=lossless, jpeg_renderer=jpeg, quality_ladder=(95, 85, 75),
+            self.pages,
+            self.out_dir,
+            "T",
+            max_bytes=200,
+            renderer=lossless,
+            jpeg_renderer=jpeg,
+            quality_ladder=(95, 85, 75),
         )
         self.assertEqual([p.name for p in pdfs], ["T.pdf"])
         self.assertEqual(pdfs[0].stat().st_size, 180)  # 85 档：45*4，正好装下
@@ -130,12 +139,15 @@ class AdaptivePdfTest(unittest.TestCase):
         lossless = FakeRenderer(bytes_per_page=100)  # 整本 400，半本 200
         jpeg = FakeJpegRenderer({95: 60, 75: 60})  # 整本 240 装不下，半本 120 可装
         pdfs = build_pdfs_adaptive(
-            self.pages, self.out_dir, "T", max_bytes=150,
-            renderer=lossless, jpeg_renderer=jpeg, quality_ladder=(95, 75),
+            self.pages,
+            self.out_dir,
+            "T",
+            max_bytes=150,
+            renderer=lossless,
+            jpeg_renderer=jpeg,
+            quality_ladder=(95, 75),
         )
-        self.assertEqual(
-            [p.name for p in pdfs], ["T_001-002.pdf", "T_003-004.pdf"]
-        )
+        self.assertEqual([p.name for p in pdfs], ["T_001-002.pdf", "T_003-004.pdf"])
         self.assertTrue(all(p.stat().st_size == 120 for p in pdfs))
         self.assertTrue(any(call[1] == 95 and call[0] == 2 for call in jpeg.calls))
 
@@ -143,8 +155,13 @@ class AdaptivePdfTest(unittest.TestCase):
         lossless = FakeRenderer(bytes_per_page=500)
         jpeg = FakeJpegRenderer({95: 180, 75: 150})
         pdfs = build_pdfs_adaptive(
-            [self.pages[0]], self.out_dir, "T", max_bytes=100,
-            renderer=lossless, jpeg_renderer=jpeg, quality_ladder=(95, 75),
+            [self.pages[0]],
+            self.out_dir,
+            "T",
+            max_bytes=100,
+            renderer=lossless,
+            jpeg_renderer=jpeg,
+            quality_ladder=(95, 75),
         )
         self.assertEqual(pdfs, [self.out_dir / "T.pdf"])
         self.assertEqual(pdfs[0].stat().st_size, 500)
@@ -161,8 +178,13 @@ class AdaptivePdfTest(unittest.TestCase):
         jpeg = FakeJpegRenderer({95: 80, 85: 45, 75: 20})
         log = Log()
         build_pdfs_adaptive(
-            self.pages, self.out_dir, "T", max_bytes=200,
-            renderer=lossless, jpeg_renderer=jpeg, quality_ladder=(95, 85, 75),
+            self.pages,
+            self.out_dir,
+            "T",
+            max_bytes=200,
+            renderer=lossless,
+            jpeg_renderer=jpeg,
+            quality_ladder=(95, 85, 75),
             log=log,
         )
         self.assertTrue(any("已自动压缩为 JPEG 质量 85" in item for item in log.items))

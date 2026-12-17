@@ -1,5 +1,15 @@
 # 更新记录
 
+## v2.0.0 — 2026-12-18
+
+对齐 AstrBot 官方插件开发指南与插件市场规范（功能、指令与配置项不变，旧配置继续沿用）：
+
+- **元数据规范**：`metadata.yaml` 的 `version` 改为带引号的语义化版本 `"2.0.0"`（去掉旧 `v` 前缀，与 `main.py` 的 `PLUGIN_VERSION` 一致并纳入测试校验）；`astrbot_version` 补全上界 `">=4.16,<5"`；新增 `tags` 与 `social_link`，保留 `category: media`、`support_platforms: [aiocqhttp]`。主版本号随版本格式规范化升至 2.0.0。
+- **入口规范**：`config` 参数改用官方示例的 `AstrBotConfig` 类型并兼容缺省；全部 Handler 位于 `Star` 子类且签名为 `(self, event)`，继续使用自动发现（不引入已弃用的 `@register`），不导入 `astrbot.core` 内部模块；运行数据仍写入 `StarTools.get_data_dir()`，阻塞操作均在 `asyncio.to_thread` 中执行。
+- **配置安全**：`security.fixed_password`、`network.cookies`、`pica.password` 标记 `secret: true`，WebUI 以掩码显示。
+- **署名与许可**：新增 `NOTICE`，记录 jmcomic、astrbot_plugin_pica（附 MIT 许可证文本）等来源与许可；README 增加「致谢与灵感来源」（hikari_jmcomic、pica、jmdownloader 等）；新增 `.gitattributes`，让 GitHub 源码压缩包排除 `tests/`、`pyproject.toml` 等开发文件。
+- **格式与测试**：全仓库通过 `ruff format` 与 `ruff check`；新增元数据、schema、发布材料与插件结构合规测试，测试总数 134 项全部通过。
+
 ## v1.4.2 — 2026-12-18
 
 - **PDF 超限自动“微调”压缩**：无损封装超过单卷上限时，自动在 JPEG 质量 `95→75` 共 10 档中选出能装进上限的最高质量（先试 95，再二分；通常只降一点点即可），日志记录 `已自动压缩为 JPEG 质量 N（x MB，尝试 k 次）`；最低档仍装不下才按页对半拆卷（每个半卷仍先尝试压缩，保住尽量高画质）；单页无法再拆时保留无损原件。

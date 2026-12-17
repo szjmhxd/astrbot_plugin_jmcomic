@@ -38,7 +38,7 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 
 ## 安装
 
-1. 把整个 `astrbot_plugin_jmcomic` 目录放到 AstrBot 的 `data/plugins/` 下（或把打包好的 zip 在 WebUI 插件页上传）。
+1. 把整个 `astrbot_plugin_jmcomic` 目录放到 AstrBot 的 `data/plugins/` 下（或把打包好的 zip 在 WebUI 插件页上传）。要求 AstrBot `>=4.16,<5`，平台适配器为 `aiocqhttp`（OneBot v11）。
 2. 安装 Python 依赖（`requirements.txt`）：
 
    ```text
@@ -270,7 +270,7 @@ ruff format .
 ruff check .
 ```
 
-当前测试 120 项，覆盖号码 / 哔咔 ID 解析、Cookie 解析、文件名清理、合并转发分片（页数与原图体积双上限）、PDF 拆卷与校验、下载结果排序、option 映射、异常翻译、失败清理、遗留目录清理、哔咔签名 / 登录态 / 服务层、密码生成（固定/随机/汉字来源/日期星期/句子 API/密码图片）、PDF / ZIP / 7z 加密、名称隐藏、输出编排、配置 schema 与日志规范。
+当前测试 134 项，覆盖号码 / 哔咔 ID 解析、Cookie 解析、文件名清理、合并转发分片（页数与原图体积双上限）、PDF 拆卷与校验、下载结果排序、option 映射、异常翻译、失败清理、遗留目录清理、哔咔签名 / 登录态 / 服务层、密码生成（固定/随机/汉字来源/日期星期/句子 API/密码图片）、PDF / ZIP / 7z 加密、名称隐藏、输出编排、配置 schema、元数据与插件结构合规、日志规范。
 
 ```text
 astrbot_plugin_jmcomic/
@@ -293,11 +293,25 @@ astrbot_plugin_jmcomic/
 ├─ _conf_schema.json    # WebUI 配置 schema
 ├─ metadata.yaml
 ├─ requirements.txt
-└─ tests/
+├─ NOTICE               # 第三方项目署名与许可声明
+├─ LICENSE              # MIT
+└─ tests/               # 开发用单元测试（源码压缩包中已排除）
 ```
+
+## 致谢与灵感来源
+
+本插件参考并受益于以下开源项目，完整许可与署名见 [NOTICE](NOTICE)：
+
+- [JMComic-Crawler-Python（jmcomic）](https://github.com/hect0x7/JMComic-Crawler-Python)（MIT）：JM 查询 / 下载核心库，以依赖方式直接使用。
+- [astrbot_plugin_pica](https://github.com/huashuiyue07/astrbot_plugin_pica)（MIT，Copyright (c) 2026 huashuiyue07）：哔咔 API 签名材料与请求头常量参考，据此重新实现签名、登录态缓存与图片下载；更早的公开实现参考 [zhenxun_plugin_pica](https://github.com/CCYellowStar2/zhenxun_plugin_pica)。
+- [astrbot_plugin_hikari_jmcomic](https://github.com/higashitaniyume/astrbot_plugin_hikari_jmcomic)：`/jm` 指令与 JM 下载封装思路参考（Cookie 登录、超时与并发、排队与过期目录清理、PDF 校验等）。
+- [astrbot-plugin-jmdownloader](https://github.com/CLRedfield/astrbot-plugin-jmdownloader)（MIT，Copyright (c) 2026 Rosepineux）：NapCat / OneBot 文件上传与发送兜底思路参考。
+
+若上述署名或引用方式有误，欢迎通过 Issue 联系调整。
 
 ## 声明
 
 - 本插件只做技术封装，不提供任何内容源；内容版权与合规由使用者自行负责，请遵守所在地区法律法规及 QQ 平台规则。
 - 建议通过 `allowed_sessions` 只开放给自己的私聊或小群，不要放进公开群。
 - 仅声明支持 `aiocqhttp`（OneBot v11）：合并转发与文件发送依赖该协议的能力。
+- 元数据声明要求 AstrBot `>=4.16,<5`，分类为 `media`；发布压缩包不包含测试与开发配置（见 `.gitattributes`），体积远小于插件市场 16 MB 上限。

@@ -134,6 +134,7 @@
         "description": "固定密码",
         "type": "string",
         "default": "",
+        "secret": true,
         "hint": "仅当「密码来源」选「固定密码」时生效；首尾空白会被去掉，留空则回退为随机生成。明文保存在插件配置里。"
       },
       "password_send_mode": {
@@ -242,6 +243,7 @@
         "description": "登录 Cookie（可选）",
         "type": "string",
         "default": "",
+        "secret": true,
         "hint": "仅登录可见的作品需要。登录 18comic 后从浏览器复制 Cookie 字符串，格式 k=v; k2=v2。只保存在插件配置里，不会写入日志。"
       },
       "timeout": {
@@ -307,6 +309,7 @@
         "description": "哔咔密码",
         "type": "string",
         "default": "",
+        "secret": true,
         "hint": "只保存在插件配置里，不会写进日志；若把配置分享给别人请先清空。"
       },
       "proxy_url": {
