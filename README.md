@@ -1,15 +1,19 @@
 # astrbot_plugin_jmcomic
 
-AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词），机器人先回复查询到的名称，然后用 QQ 合并转发发送图片、单独发送合成好的 PDF。
+AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词），机器人先回复查询到的名称，再按插件配置发送图片（合并转发或逐张）、PDF、压缩包（可加密，密码以文字/图片一起发到会话）。
 
-底层直接使用开源的 [jmcomic](https://github.com/hect0x7/JMComic-Crawler-Python) 库（MIT）；哔咔数据源只依赖 Python 标准库（`urllib`），不额外增加依赖。本插件负责把它包成 AstrBot 指令，并处理 QQ 侧的发送形态。
+底层直接使用开源的 [jmcomic](https://github.com/hect0x7/JMComic-Crawler-Python) 库（MIT）；哔咔数据源只依赖 Python 标准库（`urllib`）。PDF / 压缩包加密与名称隐藏用 `pypdf`、`cryptography`、`pyzipper`、`py7zr`。本插件负责把它包成 AstrBot 指令，并处理 QQ 侧的发送形态。
 
 ## 功能
 
 - **先名称、后内容**：查询成功先回一条文字（号码 / 名称 / 作者 / 章节 / 页数），再开始下载。
-- **双数据源**：JM（`/jm`）与哔咔 Picacomic（`/pica`）共用同一条交付链路：合并转发图片 → 单独发 PDF。
-- **图片走合并转发（原图不压缩）**：按页切片（默认每条最多 8 页）并受原图大小上限约束（默认 3 MB），超限自动拆成更多条合并转发，不降画质。
-- **PDF 单独发送**：整本合成一个 PDF 作为文件消息发出；超过大小上限自动按页对半拆卷。页面文件段 / 本地路径上传都失败时会改用 `base64://` 交给 OneBot 兜底。
+- **双数据源**：JM（`/jm`）与哔咔 Picacomic（`/pica`）共用同一条交付链路。
+- **发送类型可选**：图片、PDF、压缩包三种分别开关，可只发其中一种或任意组合。
+- **图片合并可选**：`merge_images` 开启时按页合并转发（原图不压缩，每条页数与原图总大小双上限，超限拆条）；关闭时逐张单独发送。
+- **PDF 单独发送**：整本合成一个 PDF；超过 `pdf_max_mb` 自动按页对半拆卷。文件消息段 / 本地路径上传失败时改用 `base64://` 交给 OneBot 兜底。
+- **压缩包**：支持 `zip`（AES-256 内容加密）与 `7z`（AES-256 + 可加密内部文件名），超过 `archive_max_mb` 自动按页拆分多卷。
+- **加密与密码**：PDF / 压缩包可分别加密；密码可选固定、随机（数字/大小写字母/特殊字符/汉字，汉字来源与长度可设）、开放 API 句子或当天日期星期；密码以文字和/或图片随文件发送。
+- **文件名隐藏**：可把输出 PDF / 压缩包改名为随机字符并清空 PDF 元数据，7z 压缩包同时加密内部文件名。
 - **访问白名单**：可指定只允许某些群号 / QQ 号使用，留空不限制。
 - **网络自检**：`/jmnet` 并发探测发布页、跳转页、网页/接口域名，给出「是否需要代理」的结论。
 - **登录内容**：配置里填登录 Cookie 后可下载仅登录可见的 JM 作品（Cookie 不写日志）；哔咔通过账号密码换取 token 并缓存，失效自动重登。
@@ -29,7 +33,7 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 | `/jmhelp` | 查看 JM 用法与当前配置摘要 |
 | `/jmnet` | JM 网络自检：各入口是否可达、HTTP 状态码 |
 
-发送顺序固定为：**文字（名称）→ 合并转发（图片）→ 文件（PDF）**。
+发送顺序固定为：**文字（名称）→ 图片（合并转发或逐张）→ 密码（仅开启加密时）→ 文件（PDF、压缩包）**。发送类型、加密与密码相关设置只能在 AstrBot 插件配置页修改，没有对话命令。
 
 ## 安装
 
@@ -40,6 +44,10 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
    jmcomic>=2.6.5
    img2pdf>=0.6.0
    pillow>=10.0.0
+   pypdf>=5.0.0
+   cryptography>=3.1
+   pyzipper>=0.3.6
+   py7zr>=0.22.0
    ```
 
    国内网络如果 WebUI 装依赖卡住，进容器手动装：
@@ -95,13 +103,43 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `send_images` | `true` | 是否合并转发图片 |
+| `send_images` | `true` | 是否发送图片 |
+| `merge_images` | `true` | 图片是否合并转发；`false` 时逐张单独发送 |
 | `send_pdf` | `true` | 是否单独发送 PDF |
+| `send_archive` | `false` | 是否单独发送压缩包 |
+| `archive_format` | `zip` | 压缩包格式：`zip` 或 `7z` |
 | `pages_per_forward` | `8` | 每条合并转发最多包含的页数（1–50）；还会受 `forward_max_mb` 约束，任一超限即拆下一条 |
 | `forward_max_mb` | `3` | 单条合并转发原图总大小上限（MB，0–50，`0` 不限制）。**不改画质**，超限时拆成更多条合并转发；单张原图本身超限也会单独一条发送。base64 内联后体积约为原图的 1.33 倍 |
 | `pdf_max_mb` | `50` | 单卷 PDF 上限（MB），`0` 不限制。超限按页对半拆卷成多个文件 |
+| `archive_max_mb` | `50` | 单卷压缩包上限（MB），`0` 不限制。超限按页对半拆成多个压缩包 |
 | `send_interval` | `1` | 相邻两条发送的间隔秒数 |
 | `max_pages` | `0` | 单本页数上限，`0` 不限制。超限会先回复名称再拒绝下载 |
+
+### security
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `encrypt_pdf` | `false` | PDF 加密（pypdf AES-256） |
+| `encrypt_archive` | `false` | 压缩包加密（zip 用 pyzipper AES-256；7z 用 py7zr AES-256） |
+| `encrypt_names` | `false` | 隐藏输出名称：PDF / 压缩包改名为随机字符（多卷带序号）、清空 PDF 元数据、7z 同时加密内部文件名（需有密码）。ZIP 格式本身不支持隐藏内部条目名 |
+| `password_source` | `随机生成` | `固定密码` / `随机生成` / `开放 API 句子` / `当天日期星期`；每次下载生成一次，同次任务的 PDF 与压缩包共用 |
+| `fixed_password` | 空 | 固定密码，仅 `password_source=固定密码` 时生效；留空回退随机生成；首尾空白去掉 |
+| `password_send_mode` | `文字` | `文字` / `图片` / `文字+图片`：在发送加密文件前把密码发到会话；图片为白底黑字 PNG，缺中文字体时回退文字 |
+| `random_length` | `12` | 随机密码长度（1–64） |
+| `random_digits` / `random_lowercase` / `random_uppercase` | `true` | 是否包含数字 / 小写 / 大写字母 |
+| `random_symbols` | `true` | 是否包含特殊字符（取自 `random_symbol_chars`） |
+| `random_symbol_chars` | `!@#$%^&*` | 特殊字符集 |
+| `random_chinese` | `false` | 随机密码是否包含汉字 |
+| `chinese_source` | `常用汉字` | 汉字来源：`常用汉字` / `千字文` / `百家姓` / `自定义` |
+| `chinese_custom_chars` | 空 | 自定义汉字表（`chinese_source=自定义` 时有效） |
+| `sentence_api_url` | 一言 API | 开放 API 地址，支持纯文本或 JSON（自动识别 `hitokoto` / `sentence` / `content` / `text` / `data`）；仅 `http://` / `https://`；失败回退随机生成 |
+| `sentence_max_length` | `16` | 句子密码截取长度（1–64） |
+| `sentence_keep_punctuation` | `false` | 关闭时去掉空白与标点，只保留汉字/字母/数字；开启时除空白外保留标点 |
+| `date_password_format` | `{date}{weekday}` | 日期密码模板，支持 `{yyyy}` `{yy}` `{mm}` `{dd}` `{date}` `{hour}` `{minute}` `{second}` `{time}` `{weekday}` `{weekday_num}`；默认如 `20261218星期五` |
+
+> 随机密码开启的每个字符类别至少出现一次（长度足够时）；所有类别都关闭时回退为数字+小写字母。
+>
+> **PDF 汉字密码**：实现使用 PDF 1.7 扩展的 AES-256（R6，UTF-8 密码），pypdf 可正常用中文/空格密码加解密；但部分老旧 PDF 阅读器只支持 Latin-1 密码，打不开时请把密码改成纯 ASCII（或改用压缩包）。
 
 ### network
 
@@ -134,7 +172,7 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `keep_files` | `false` | 保留下载的图片与 PDF 用于排障；位置 `data/plugin_data/astrbot_plugin_jmcomic/work/` |
+| `keep_files` | `false` | 保留下载的图片、PDF、压缩包用于排障；位置 `data/plugin_data/astrbot_plugin_jmcomic/work/` |
 | `stale_hours` | `24` | 超过 N 小时的遗留任务目录自动清理（0 关闭）；每次开始下载前顺手执行 |
 
 ## 工作原理
@@ -142,14 +180,20 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 ```text
 用户消息
   ├─ /jm 422866（或私聊裸数字）
-  │    └─ JmService（jmcomic）→ 查询 → 下载 → 合成 PDF
+  │    └─ JmService（jmcomic）→ 查询 → 下载 → produce_outputs
   └─ /pica 关键词 / /pica <24 位 ID> / 私聊裸 24 位 ID
        ├─ 关键词：PicaService.search（带签名与 token）→ 回复搜索结果列表
        └─ ID：PicaService.fetch_comic → 回复名称/作者/章节/页数
-            └─ PicaService.download（逐章拉图片列表，线程池下载，尾字节改写 MD5）→ 合成 PDF
+            └─ PicaService.download（逐章拉图片列表，线程池下载，尾字节改写 MD5）→ produce_outputs
+  ↓ produce_outputs（JM / 哔咔共用）
+  ├─ 按配置生成 PDF（img2pdf；超 pdf_max_mb 拆卷）
+  ├─ 按配置生成压缩包（zip / 7z；超 archive_max_mb 拆卷）
+  ├─ 需要加密时生成一次密码 → pypdf AES-256 / pyzipper AES-256 / py7zr AES-256
+  └─ encrypt_names：输出文件改随机名、清 PDF 元数据、7z 加密内部文件名
   ↓ 统一交付
-  ├─ 每条合并转发：1 个 Node（文字头 + N 张原图；按页数与原图体积自动拆条）
-  ├─ 每个 PDF：File 消息段 → OneBot 本地路径 → OneBot base64:// 兜底
+  ├─ 图片：每条合并转发 1 个 Node（文字头 + N 张原图；按页数与原图体积自动拆条），或逐张单独发送
+  ├─ 密码（仅加密时）：文字 / 图片 / 文字+图片
+  ├─ 每个 PDF / 压缩包：File 消息段 → OneBot 本地路径 → OneBot base64:// 兜底
   └─ 清理 work/<作业号>/
 ```
 
@@ -162,15 +206,16 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 - 生成的 PDF 会校验文件头（`%PDF-`）与最小体积，校验不过按生成失败处理，不会把坏文件发给用户。
 - 每次开始下载前清理 `work/` 下超过 `stale_hours` 的旧任务目录（进程被强杀留下的）。
 - 下载失败不中断：能下多少发多少，最后补一条「有 N 章 / N 页失败」的提示。
-- PDF 发送失败的文件会挪到 `data/plugin_data/astrbot_plugin_jmcomic/failed/`，并在回复里给出服务器路径，不会被清理掉。
+- PDF / 压缩包发送失败的文件会挪到 `data/plugin_data/astrbot_plugin_jmcomic/failed/`，并在回复里给出服务器路径，不会被清理掉。
+- 密码只在本次任务内生成一次，PDF 与压缩包共用；密码只通过会话发给你，不会出现在日志或 `failed/` 文件名里。
 - 哔咔 token 缓存在 `data/plugin_data/astrbot_plugin_jmcomic/pica_token.json`（只存 token 与账号，不存密码）；请求返回 401 / 1005 / 1008 时自动重登并重试一次。
 - 临时文件默认发完即删；工作目录在 `data/plugin_data/astrbot_plugin_jmcomic/work/`。
 
 ## 常见问题
 
-**发送 PDF 时失败 / 没有收到文件**
+**发送 PDF / 压缩包时失败 / 没有收到文件**
 
-- QQ 对群文件、私聊文件的大小和频率都有限制，先看 `pdf_max_mb` 是否过大（建议 30–50）。
+- QQ 对群文件、私聊文件的大小和频率都有限制，先看 `pdf_max_mb` / `archive_max_mb` 是否过大（建议 30–50）。
 - 发送顺序：页面文件消息段 → OneBot `upload_group_file` / `upload_private_file`（本地路径）→ OneBot 上传接口传 `base64://`（上限 48MB）。全部失败时文件会保留到 `failed/`，回复里给出服务器路径，日志里有异常摘要。
 - **NapCat 与 AstrBot 不在同一容器 / 主机时**，NapCat 读不到 AstrBot 的 `/AstrBot/data/...` 路径，会报 `ENOENT: no such file or directory, realpath '/AstrBot/data/...'`。在 AstrBot 配置里设置 `callback_api_base` 为 NapCat 能访问到的 AstrBot 地址（例如 `http://astrbot:6185` 或局域网 IP:端口），插件会改用 HTTP 下载链接，不再依赖共享文件系统。不设置时只能靠 base64 兜底。
 - 部分 OneBot 实现（NapCat / Lagrange 版本差异）对私聊文件支持不一致。群聊优先测试。
@@ -198,10 +243,18 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 - 没找到作品：确认 24 位 ID 是否完整（从 `/pica 关键词` 结果里复制），或换用 `/pica <分享链接>`。
 - 下载图片失败：检查 `pica.proxy_url` 是否填了 `http://` 代理，国内一般可直连。
 
+**加密 / 密码相关**
+
+- PDF 能打开但旧阅读器提示密码错误：PDF 中文密码依赖 AES-256（R6）支持，改用 ASCII 密码或换成压缩包最稳。
+- ZIP 解压软件要求密码：压缩包加密用 AES-256，老版本解压软件可能不支持；建议用 7-Zip / WinRAR / 新版 Bandizip 等。需要连内部文件名一起隐藏时把 `archive_format` 改成 `7z` 并开启 `encrypt_names`。
+- 密码图片没显示 / 只有文字：生成密码图片需要系统中文字体（可用环境变量 `ASTRBOT_JM_PASSWORD_FONT` 指定字体文件），缺少时自动回退文字发送。
+- 开放 API 句子密码变成了随机密码：看日志里的 warning（API 超时、返回空或地址不是 http/https 都会回退）。
+- 所有发送 / 加密 / 密码设置只能在 AstrBot WebUI 的插件配置里修改，对话里没有设置命令。
+
 **插件加载失败，提示缺依赖**
 
-- 确认 `requirements.txt` 里的三个包都装上了：`jmcomic`、`img2pdf`、`pillow`。
-- 插件本身在缺依赖时不会崩：发号码会回复「缺少依赖 jmcomic…」。
+- 确认 `requirements.txt` 里的包都装上了：`jmcomic`、`img2pdf`、`pillow`、`pypdf`、`cryptography`、`pyzipper`、`py7zr`。
+- 插件本身在缺依赖时不会崩：发号码会回复「缺少依赖 jmcomic…」；生成加密文件时缺对应依赖会提示具体包名。
 
 ## 开发与测试
 
@@ -214,7 +267,7 @@ ruff format .
 ruff check .
 ```
 
-当前测试 71 项，覆盖号码 / 哔咔 ID 解析、Cookie 解析、文件名清理、合并转发分片（页数与原图体积双上限）、PDF 拆卷与校验、下载结果排序、option 映射、异常翻译、失败清理、遗留目录清理、哔咔签名 / 登录态 / 服务层、配置 schema 与日志规范。
+当前测试 111 项，覆盖号码 / 哔咔 ID 解析、Cookie 解析、文件名清理、合并转发分片（页数与原图体积双上限）、PDF 拆卷与校验、下载结果排序、option 映射、异常翻译、失败清理、遗留目录清理、哔咔签名 / 登录态 / 服务层、密码生成（固定/随机/汉字来源/日期星期/句子 API/密码图片）、PDF / ZIP / 7z 加密、名称隐藏、输出编排、配置 schema 与日志规范。
 
 ```text
 astrbot_plugin_jmcomic/
@@ -223,13 +276,17 @@ astrbot_plugin_jmcomic/
 │  ├─ models.py         # 数据结构（AlbumInfo / PageRef / PreparedAlbum 等）
 │  ├─ utils.py          # 纯函数：号码解析、文件名清理、摘要、分片
 │  ├─ service.py        # jmcomic 封装：查询、下载、网络自检
-│  └─ pdf.py            # img2pdf 封装与自动拆卷
+│  ├─ pdf.py            # img2pdf 封装、自动拆卷、PDF 加密与元数据清理
+│  ├─ archives.py       # ZIP / 7z 打包、拆分与校验
+│  ├─ passwords.py      # 固定 / 随机 / 日期星期 / 开放 API 句子密码
+│  ├─ password_image.py # 密码渲染成 PNG 图片
+│  └─ packaging.py      # 输出编排：PDF / 压缩包 / 加密 / 名称隐藏
 ├─ pica/
 │  ├─ constants.py      # 哔咔 API 密钥与版本头
 │  ├─ client.py         # HMAC 签名 + urllib 请求 / 图片下载
 │  ├─ auth.py           # 账号登录、token 缓存与自动重登
 │  ├─ utils.py          # 哔咔 ID / 链接解析、搜索结果与摘要格式化
-│  └─ service.py        # 搜索、查详情、下载、合成 PDF
+│  └─ service.py        # 搜索、查详情、下载、调用 produce_outputs
 ├─ _conf_schema.json    # WebUI 配置 schema
 ├─ metadata.yaml
 ├─ requirements.txt

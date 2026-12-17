@@ -37,6 +37,73 @@ def validate_pdf(path: Path) -> None:
         raise PdfBuildError(f"生成的文件不是有效 PDF（缺少 %PDF- 文件头）：{path.name}")
 
 
+def clear_pdf_metadata(path: Path) -> None:
+    """清空 PDF 元数据（标题/作者等），用于隐藏输出文件信息。"""
+    try:
+        from pypdf import PdfReader, PdfWriter
+    except Exception as exc:
+        raise PdfBuildError(
+            "缺少依赖 pypdf，无法清理 PDF 元数据。请安装 requirements.txt 中的依赖"
+            "（pypdf、cryptography）。"
+        ) from exc
+    tmp = path.with_name(f".{path.name}.meta")
+    try:
+        reader = PdfReader(str(path))
+        if not reader.metadata:
+            return
+        writer = PdfWriter(clone_from=reader)
+        writer.metadata = None
+        with tmp.open("wb") as fp:
+            writer.write(fp)
+        tmp.replace(path)
+    except PdfBuildError:
+        raise
+    except Exception as exc:
+        raise PdfBuildError(f"清理 PDF 元数据失败：{type(exc).__name__}") from exc
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def protect_pdf(path: Path, password: str, *, clear_metadata: bool = False) -> None:
+    """给 PDF 加上 AES-256 打开密码（就地覆盖）。
+
+    密码按 UTF-8 处理，pypdf 的 AES-256 支持中文、空格等字符；但较旧的 PDF 阅读器
+    对非 ASCII 密码兼容性差，遇到打不开时建议改用 ASCII 密码或改用压缩包。
+    异常信息不包含密码原文。
+    """
+    if not password:
+        raise PdfBuildError("加密密码为空")
+    try:
+        from pypdf import PdfReader, PdfWriter
+    except Exception as exc:
+        raise PdfBuildError(
+            "缺少依赖 pypdf，无法加密 PDF。请安装 requirements.txt 中的依赖"
+            "（pypdf、cryptography）。"
+        ) from exc
+
+    tmp = path.with_name(f".{path.name}.enc")
+    try:
+        reader = PdfReader(str(path))
+        writer = PdfWriter(clone_from=reader)
+        if clear_metadata:
+            writer.metadata = None
+        writer.encrypt(user_password=password, owner_password=password, algorithm="AES-256")
+        with tmp.open("wb") as fp:
+            writer.write(fp)
+        tmp.replace(path)
+    except Exception as exc:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if isinstance(exc, PdfBuildError):
+            raise
+        raise PdfBuildError(f"PDF 加密失败：{type(exc).__name__}") from exc
+
+
 def render_pdf(image_paths: Sequence[Path], out_path: Path) -> None:
     """把一组图片按顺序写成一个 PDF 文件。
 

@@ -39,7 +39,7 @@ class PageRef:
 
 @dataclass(slots=True)
 class PreparedAlbum:
-    """下载与 PDF 生成的产物。"""
+    """下载与输出文件生成的产物。"""
 
     info: AlbumInfo
     pages: list[PageRef]
@@ -47,6 +47,9 @@ class PreparedAlbum:
     failed_images: int
     failed_chapters: int
     work_dir: Path
+    archives: list[Path] = field(default_factory=list)
+    password: str = ""
+    password_source: str = ""
 
 
 @dataclass(slots=True)

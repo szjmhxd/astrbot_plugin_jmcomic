@@ -1,8 +1,8 @@
 name: astrbot_plugin_jmcomic
 display_name: JM漫画下载
-desc: 发送 JM 号码或哔咔（Picacomic）作品 ID / 关键词，查询后先回复名称与页数，再用 QQ 合并转发发送图片，最后把整本合成 PDF 单独作为文件发送。支持代理、Cookie、哔咔账号登录、自定义域名、访问白名单、排队并发与 PDF 超限自动分卷。
-short_desc: 发号码查名称，合并转发图片 + 单独发 PDF（JM / 哔咔）
-version: v1.3.0
+desc: 发送 JM 号码或哔咔（Picacomic）作品 ID / 关键词，先回复名称与页数，再按插件配置发送图片（合并转发或逐张）、PDF、压缩包，均可单独开关。支持 PDF / 压缩包加密（固定密码、随机密码、开放 API 句子、当天日期星期；可隐藏输出文件名与 7z 内部文件名）、密码以文字/图片随文件发送、代理、Cookie、哔咔账号登录、访问白名单、排队并发与超限自动分卷。
+short_desc: 发号码查名称，按配置发送图片 / PDF / 加密压缩包（JM / 哔咔）
+version: v1.4.0
 author: szjmhxd
 repo: https://github.com/szjmhxd/astrbot_plugin_jmcomic
 astrbot_version: ">=4.16"

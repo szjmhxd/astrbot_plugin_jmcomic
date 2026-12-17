@@ -1,6 +1,12 @@
 # AstrBot 安装插件时会 pip 安装这里的依赖
 # jmcomic：JM 图源下载库（自带 curl_cffi / Pillow / pycryptodome / pyyaml）
 # img2pdf：把下载好的图片无损封装成 PDF
+# pypdf + cryptography：PDF AES-256 加密
+# pyzipper：ZIP AES-256 加密；py7zr：7z 压缩与内部文件名加密
 jmcomic>=2.6.5
 img2pdf>=0.6.0
 pillow>=10.0.0
+pypdf>=5.0.0
+cryptography>=3.1
+pyzipper>=0.3.6
+py7zr>=0.22.0

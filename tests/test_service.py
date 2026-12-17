@@ -292,6 +292,46 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(prepared.work_dir.parent, self.tmp / "work")
         self.assertTrue(logger.texts("info"))
 
+    def test_download_archive_and_encryption(self):
+        try:
+            import cryptography  # noqa: F401
+            import pyzipper
+            from pypdf import PdfReader
+        except ImportError as exc:
+            self.skipTest(f"依赖缺失：{exc}")
+        service, logger = make_service(
+            self.tmp,
+            build_pdf=True,
+            build_archive=True,
+            encrypt_pdf=True,
+            encrypt_archive=True,
+            encrypt_names=True,
+            password_source="固定密码",
+            fixed_password="abc12345",
+        )
+        self._patch(service, FakeJmcomic())
+        prepared = service.download(self._handle())
+
+        self.assertEqual(prepared.password, "abc12345")
+        self.assertEqual(prepared.password_source, "固定密码")
+        self.assertEqual(len(prepared.pdfs), 1)
+        self.assertEqual(len(prepared.archives), 1)
+        pdf = prepared.pdfs[0]
+        archive_path = prepared.archives[0]
+        self.assertRegex(pdf.stem, r"^[0-9a-f]{16}$")
+        self.assertRegex(archive_path.stem, r"^[0-9a-f]{16}$")
+        self.assertNotIn("430371", pdf.name)
+        self.assertNotIn("测试标题", archive_path.name)
+
+        reader = PdfReader(str(pdf))
+        self.assertTrue(reader.is_encrypted)
+        self.assertTrue(reader.decrypt("abc12345"))
+        self.assertEqual(len(reader.pages), 4)
+        with pyzipper.AESZipFile(archive_path) as archive:
+            archive.setpassword(b"abc12345")
+            self.assertEqual(len(archive.namelist()), 4)
+        self.assertFalse(any("abc12345" in t for t in logger.texts()))
+
     def test_download_without_pdf(self):
         service, _ = make_service(self.tmp, build_pdf=False)
         self._patch(service, FakeJmcomic())

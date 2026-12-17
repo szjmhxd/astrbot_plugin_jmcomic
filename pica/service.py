@@ -14,8 +14,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..jm.archives import ArchiveError
 from ..jm.models import AlbumHandle, AlbumInfo, PageRef, PreparedAlbum
-from ..jm.pdf import build_pdfs, validate_pdf
+from ..jm.packaging import OutputSettings, PackagingError, produce_outputs
+from ..jm.pdf import PdfBuildError
 from ..jm.utils import sanitize_filename
 from .auth import PicaAuth
 from .client import PicaAuthError, PicaClient, PicaError
@@ -25,19 +27,15 @@ _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
 
 @dataclass(slots=True)
-class PicaSettings:
-    """哔咔相关配置快照。"""
+class PicaSettings(OutputSettings):
+    """哔咔相关配置快照（输出/加密字段继承自 OutputSettings）。"""
 
     account: str = ""
     password: str = ""
     proxy_url: str = ""
-    timeout: int = 20
     retries: int = 3
     image_threads: int = 8
     max_pages: int = 0
-    build_pdf: bool = True
-    pdf_max_mb: int = 50
-    keep_files: bool = False
 
 
 @dataclass(slots=True)
@@ -71,7 +69,7 @@ def _image_suffix(original_name: str, url: str) -> str:
 
 def friendly_pica_error(exc: BaseException) -> str:
     """把哔咔侧异常翻译成用户能照着处理的一句话。"""
-    if isinstance(exc, PicaError):
+    if isinstance(exc, (PicaError, PackagingError, ArchiveError, PdfBuildError)):
         return str(exc)
     text = " ".join(str(exc).split())
     lowered = text.lower()
@@ -287,7 +285,6 @@ class PicaService:
         self.work_root.mkdir(parents=True, exist_ok=True)
         work_dir = self.work_root / job_id
         images_dir = work_dir / "images"
-        pdf_dir = work_dir / "pdf"
         work_dir.mkdir(parents=True, exist_ok=True)
 
         try:
@@ -308,27 +305,25 @@ class PicaService:
             info.page_count = len(pages)
             info.chapter_count = len(episodes)
 
-            pdfs: list[Path] = []
-            if self.settings.build_pdf:
-                pdf_dir.mkdir(parents=True, exist_ok=True)
-                stem = sanitize_filename(f"哔咔{info.album_id} {info.name}", 80)
-                max_bytes = max(0, _safe_int(self.settings.pdf_max_mb, 50)) * 1024 * 1024
-                pdfs = build_pdfs([p.path for p in pages], pdf_dir, stem, max_bytes=max_bytes)
-                for pdf in pdfs:
-                    validate_pdf(pdf)
+            stem = sanitize_filename(f"哔咔{info.album_id} {info.name}", 80)
+            bundle = produce_outputs(pages, work_dir, stem, self.settings, self._log)
 
             self._log.info(
-                "[jmcomic] 哔咔%s 已下载 %s 页（失败 %s 页 / %s 章），生成 %s 个 PDF",
+                "[jmcomic] 哔咔%s 已下载 %s 页（失败 %s 页 / %s 章），生成 %s 个 PDF、%s 个压缩包",
                 info.album_id,
                 len(pages),
                 failed_images,
                 failed_chapters,
-                len(pdfs),
+                len(bundle.pdfs),
+                len(bundle.archives),
             )
             return PreparedAlbum(
                 info=info,
                 pages=pages,
-                pdfs=pdfs,
+                pdfs=bundle.pdfs,
+                archives=bundle.archives,
+                password=bundle.password,
+                password_source=bundle.password_source,
                 failed_images=failed_images,
                 failed_chapters=failed_chapters,
                 work_dir=work_dir,

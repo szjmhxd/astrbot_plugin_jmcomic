@@ -1,5 +1,24 @@
 # 更新记录
 
+## v1.4.0 — 2026-12-18
+
+新增插件配置项（仅 AstrBot 插件设置可改，不提供对话命令），可自由组合发送内容与加密方式：
+
+- **发送类型可组合**：`delivery.send_images`（图片）、`delivery.send_pdf`（PDF）、`delivery.send_archive`（压缩包）分别开关；新增 `delivery.merge_images` 控制图片合并转发（开）或逐张发送（关）。
+- **压缩包**：新增 ZIP / 7z 输出（`delivery.archive_format`，默认 zip），按 `delivery.archive_max_mb`（默认 50 MB）自动拆分多卷；ZIP 加密用 AES-256（pyzipper），7z 用 AES-256（py7zr）。
+- **加密**：`security.encrypt_pdf`、`security.encrypt_archive` 分别开启 PDF（pypdf AES-256）与压缩包加密。
+- **密码来源**（`security.password_source`）：固定密码、随机生成、开放 API 句子、当天日期星期。
+  - 固定密码：`fixed_password`（留空自动回退随机）。
+  - 随机密码：`random_length`、`random_digits`、`random_lowercase`、`random_uppercase`、`random_symbols`、`random_symbol_chars`、`random_chinese`、`chinese_source`（常用汉字 / 千字文 / 百家姓 / 自定义）、`chinese_custom_chars`。
+  - 开放 API 句子：`sentence_api_url`（默认一言 API）、`sentence_max_length`、`sentence_keep_punctuation`，失败自动回退随机密码。
+  - 日期星期：`date_password_format` 支持 `{yyyy}` `{mm}` `{dd}` `{date}` `{hour}` `{minute}` `{second}` `{time}` `{weekday}` `{weekday_num}`，默认生成如 `20261218星期五`。
+- **密码随文件发送**：`security.password_send_mode` 可选文字 / 图片 / 文字+图片；图片为白底黑字 PNG，系统缺少中文字体时自动回退文字；密码绝不写入日志。
+- **名称隐藏**：`security.encrypt_names` 开启后 PDF 与压缩包使用随机文件名（不含作品名/号码），PDF 元数据清空，7z 额外加密内部文件名（ZIP 格式限制无法隐藏内部条目名）。
+- 输出编排抽取为共享模块 `jm/packaging.py`，JM 与哔咔共用；新增 `jm/passwords.py`、`jm/archives.py`、`jm/password_image.py`。
+- `/jmhelp`、`/picahelp` 显示发送内容、各文件类型、加密与密码发送方式摘要，并注明这些设置只能在插件配置中修改。
+- 新增依赖：`pypdf>=5.0.0`、`cryptography>=3.1`、`pyzipper>=0.3.6`、`py7zr>=0.22.0`。
+- 测试 111 项，新增密码生成、密码图片、PDF / ZIP / 7z 加密、名称隐藏、输出编排与服务层集成用例。
+
 ## v1.3.0 — 2026-12-18
 
 - 移除合并转发图片的缩略图压缩：图片一律发送下载到的原图，不再降画质。

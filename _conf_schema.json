@@ -21,19 +21,41 @@
   "delivery": {
     "type": "object",
     "description": "发送设置",
-    "hint": "合并转发图片、单独发送 PDF 以及体积控制。",
+    "hint": "选择发送哪些内容（图片 / PDF / 压缩包）以及体积控制。这些设置只能在插件配置中修改，不支持对话命令。",
     "items": {
       "send_images": {
-        "description": "合并转发发送图片",
+        "description": "发送图片",
         "type": "bool",
         "default": true,
-        "hint": "下载完后用 QQ 合并转发把图片分组发出（按页切片，每片一条合并转发）。"
+        "hint": "把下载到的图片发到会话。是否合并转发由下一项「图片合并转发」决定；不压缩画质。"
+      },
+      "merge_images": {
+        "description": "图片合并转发",
+        "type": "bool",
+        "default": true,
+        "hint": "开启：图片按页分组用 QQ 合并转发发送（受每条页数与单条原图大小上限约束，不压缩画质）。关闭：逐张作为普通图片单独发送，适合合并转发失败或想直接保存原图的场景。"
       },
       "send_pdf": {
         "description": "单独发送 PDF 文件",
         "type": "bool",
         "default": true,
-        "hint": "把本子所有图片合成 PDF，作为文件消息单独发送。"
+        "hint": "把本子所有图片合成 PDF，作为文件消息单独发送；可在「加密与密码」分组开启 PDF 加密。"
+      },
+      "send_archive": {
+        "description": "发送压缩包",
+        "type": "bool",
+        "default": false,
+        "hint": "把本子图片打包成压缩包作为文件单独发送，可与 PDF 同时开启或只发压缩包。"
+      },
+      "archive_format": {
+        "description": "压缩包格式",
+        "type": "string",
+        "options": [
+          "zip",
+          "7z"
+        ],
+        "default": "zip",
+        "hint": "zip 兼容性最好（WZ AES-256 加密内容，不支持隐藏内部文件名）；7z 支持连同内部文件名一起加密（需开启「加密输出文件名」并设置密码），但部分手机解压软件需要额外安装 7z 工具。"
       },
       "pages_per_forward": {
         "description": "每条合并转发最多页数",
@@ -53,6 +75,12 @@
         "default": 50,
         "hint": "0 表示不限制。超过上限时按页对半拆分，产出多个 PDF 分卷发送，避免超过 QQ 文件大小限制。"
       },
+      "archive_max_mb": {
+        "description": "单卷压缩包大小上限（MB）",
+        "type": "int",
+        "default": 50,
+        "hint": "0 表示不限制。超过上限时按页对半拆成多个压缩包分卷发送。"
+      },
       "send_interval": {
         "description": "相邻消息间隔（秒）",
         "type": "int",
@@ -64,6 +92,144 @@
         "type": "int",
         "default": 0,
         "hint": "0 表示不限制。超过上限的作品在回复名称后直接拒绝下载，防止一次任务拖垮 NAS 或占满磁盘。"
+      }
+    }
+  },
+  "security": {
+    "type": "object",
+    "description": "加密与密码",
+    "hint": "PDF / 压缩包加密与密码生成方式。所有选项只能在 AstrBot 插件配置里修改，不能用对话命令修改；密码原文不会写入日志，固定密码仅保存在插件配置中（请勿泄露配置文件）。",
+    "items": {
+      "encrypt_pdf": {
+        "description": "加密 PDF",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后生成的 PDF 需要密码才能打开（AES-256）。密码按 UTF-8 支持中文、空格等；较旧的 PDF 阅读器对中文密码兼容性差，打不开时建议改用 ASCII 密码或改用压缩包。"
+      },
+      "encrypt_archive": {
+        "description": "加密压缩包",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后压缩包需要密码才能解压：zip 使用 AES-256（仅加密内容，条目名只是 0001.jpg 序号）；7z 使用 AES-256，若同时开启「加密输出文件名」还会加密内部文件名。"
+      },
+      "encrypt_names": {
+        "description": "加密输出文件名",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后发送的 PDF 与压缩包改名为随机字符（不含作品名/号码），多卷时附加序号；PDF 元数据标题清空；7z 压缩包同时开启内部文件名加密（需设置密码）。注意 zip 格式不支持隐藏内部文件名。"
+      },
+      "password_source": {
+        "description": "密码来源",
+        "type": "string",
+        "options": [
+          "固定密码",
+          "随机生成",
+          "开放 API 句子",
+          "当天日期星期"
+        ],
+        "default": "随机生成",
+        "hint": "每次下载任务生成一次密码，同一次任务的 PDF 与压缩包共用。固定密码留空会回退随机生成；开放 API 失败会回退随机生成并记警告。"
+      },
+      "fixed_password": {
+        "description": "固定密码",
+        "type": "string",
+        "default": "",
+        "hint": "仅当「密码来源」选「固定密码」时生效；首尾空白会被去掉，留空则回退为随机生成。明文保存在插件配置里。"
+      },
+      "password_send_mode": {
+        "description": "密码发送方式",
+        "type": "string",
+        "options": [
+          "文字",
+          "图片",
+          "文字+图片"
+        ],
+        "default": "文字",
+        "hint": "生成加密文件后，在发送文件前把密码发到对话。图片为白底黑字 PNG（系统缺少中文字体时会自动回退为文字）。"
+      },
+      "random_length": {
+        "description": "随机密码长度",
+        "type": "int",
+        "default": 12,
+        "hint": "取值 1-64。长度不少于开启的字符类别数时，每个类别至少出现一次。"
+      },
+      "random_digits": {
+        "description": "随机密码包含数字",
+        "type": "bool",
+        "default": true,
+        "hint": "0-9。"
+      },
+      "random_lowercase": {
+        "description": "随机密码包含小写字母",
+        "type": "bool",
+        "default": true,
+        "hint": "a-z。"
+      },
+      "random_uppercase": {
+        "description": "随机密码包含大写字母",
+        "type": "bool",
+        "default": true,
+        "hint": "A-Z。"
+      },
+      "random_symbols": {
+        "description": "随机密码包含特殊字符",
+        "type": "bool",
+        "default": true,
+        "hint": "从下一项「特殊字符集」中选取。"
+      },
+      "random_chinese": {
+        "description": "随机密码包含汉字",
+        "type": "bool",
+        "default": false,
+        "hint": "汉字来源由「汉字来源」与「自定义汉字表」决定。PDF 中文密码需要较新的阅读器，详见「加密 PDF」提示。"
+      },
+      "random_symbol_chars": {
+        "description": "特殊字符集",
+        "type": "string",
+        "default": "!@#$%^&*",
+        "hint": "自定义随机密码可用的特殊字符，留空则使用默认 !@#$%^&*。"
+      },
+      "chinese_source": {
+        "description": "汉字来源",
+        "type": "string",
+        "options": [
+          "常用汉字",
+          "千字文",
+          "百家姓",
+          "自定义"
+        ],
+        "default": "常用汉字",
+        "hint": "随机密码含汉字时从这里选字符：内置常用汉字/千字文/百家姓，或选「自定义」使用下一项输入的汉字表。"
+      },
+      "chinese_custom_chars": {
+        "description": "自定义汉字表",
+        "type": "string",
+        "default": "",
+        "hint": "仅当「汉字来源」为「自定义」时生效；输入任意汉字（空白会被忽略），为空则回退常用汉字。"
+      },
+      "sentence_api_url": {
+        "description": "句子 API 地址",
+        "type": "string",
+        "default": "https://v1.hitokoto.cn/?encode=text&charset=utf-8",
+        "hint": "仅当「密码来源」为「开放 API 句子」时请求该地址。支持纯文本或 JSON（自动识别 hitokoto/sentence/content/text/data 字段）；默认使用一言 API。必须是 http:// 或 https://。"
+      },
+      "sentence_max_length": {
+        "description": "句子密码最大长度",
+        "type": "int",
+        "default": 16,
+        "hint": "取值 1-64。从句子开头截取，超出部分丢弃。"
+      },
+      "sentence_keep_punctuation": {
+        "description": "句子密码保留标点",
+        "type": "bool",
+        "default": false,
+        "hint": "关闭（默认）：去掉空白与标点，只保留汉字/字母/数字，方便输入；开启：除空白外保留标点。"
+      },
+      "date_password_format": {
+        "description": "日期密码格式",
+        "type": "string",
+        "default": "{date}{weekday}",
+        "hint": "仅当「密码来源」为「当天日期星期」时生效。占位符：{yyyy} 年、{yy} 两位年、{mm} 月、{dd} 日、{date} 年月日(YYYYMMDD)、{hour}/{minute}/{second}、{time}(HHMM)、{weekday}(星期X)、{weekday_num}(1-7，周一为 1)。默认生成如 20261218星期五。"
       }
     }
   },

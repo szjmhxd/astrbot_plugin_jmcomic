@@ -30,6 +30,7 @@ from astrbot.api.message_components import File, Image, Node, Nodes, Plain
 from astrbot.api.star import Context, Star, StarTools
 
 from .jm.models import AlbumInfo, PreparedAlbum
+from .jm.password_image import render_password_image
 from .jm.service import JmService, JmSettings, cleanup_stale_work_dirs, friendly_error
 from .jm.utils import format_album_summary, parse_album_id, plan_forward_cards, shorten
 from .pica.service import PicaService, PicaSettings, friendly_pica_error
@@ -41,16 +42,16 @@ from .pica.utils import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_jmcomic"
-PLUGIN_VERSION = "v1.3.0"
+PLUGIN_VERSION = "v1.4.0"
 
 # 合并转发节点里的发送者昵称；JM 用固定昵称，哔咔按来源显示。
 FORWARD_NICKNAME = "JM"
 FORWARD_NICKNAME_PICA = "哔咔"
 
-# PDF 通过 OneBot 上传接口以 base64 内联发送的文件大小上限。
+# PDF / 压缩包通过 OneBot 上传接口以 base64 内联发送的文件大小上限。
 # NapCat 与 AstrBot 不在同一文件系统时本地路径不可见，base64 是跨容器的兜底；
 # 过大文件在配置 callback_api_base 之前无法可靠发送，直接提示保留位置。
-PDF_INLINE_MAX_BYTES = 48 * 1024 * 1024
+FILE_INLINE_MAX_BYTES = 48 * 1024 * 1024
 
 
 class JmComicPlugin(Star):
@@ -77,6 +78,62 @@ class JmComicPlugin(Star):
         except Exception:
             return default
 
+    def _output_kwargs(self, send_pdf: bool, send_archive: bool) -> dict[str, Any]:
+        """输出文件与加密相关的配置项（JmSettings / PicaSettings 共用）。"""
+
+        def as_int(value: Any, default: int, low: int, high: int) -> int:
+            try:
+                return max(low, min(int(value), high))
+            except (TypeError, ValueError):
+                return default
+
+        return {
+            "build_pdf": send_pdf,
+            "pdf_max_mb": as_int(self._opt("delivery", "pdf_max_mb", 50), 50, 0, 2048),
+            "keep_files": bool(self._opt("advanced", "keep_files", False)),
+            "build_archive": send_archive,
+            "archive_format": str(self._opt("delivery", "archive_format", "zip") or "zip"),
+            "archive_max_mb": as_int(self._opt("delivery", "archive_max_mb", 50), 50, 0, 2048),
+            "encrypt_pdf": bool(self._opt("security", "encrypt_pdf", False)),
+            "encrypt_archive": bool(self._opt("security", "encrypt_archive", False)),
+            "encrypt_names": bool(self._opt("security", "encrypt_names", False)),
+            "password_source": str(
+                self._opt("security", "password_source", "随机生成") or "随机生成"
+            ),
+            "fixed_password": str(self._opt("security", "fixed_password", "") or ""),
+            "random_length": as_int(self._opt("security", "random_length", 12), 12, 1, 64),
+            "random_digits": bool(self._opt("security", "random_digits", True)),
+            "random_lowercase": bool(self._opt("security", "random_lowercase", True)),
+            "random_uppercase": bool(self._opt("security", "random_uppercase", True)),
+            "random_symbols": bool(self._opt("security", "random_symbols", True)),
+            "random_chinese": bool(self._opt("security", "random_chinese", False)),
+            "random_symbol_chars": str(
+                self._opt("security", "random_symbol_chars", "!@#$%^&*") or ""
+            ),
+            "chinese_source": str(
+                self._opt("security", "chinese_source", "常用汉字") or "常用汉字"
+            ),
+            "chinese_custom_chars": str(self._opt("security", "chinese_custom_chars", "") or ""),
+            "sentence_api_url": str(
+                self._opt(
+                    "security",
+                    "sentence_api_url",
+                    "https://v1.hitokoto.cn/?encode=text&charset=utf-8",
+                )
+                or ""
+            ),
+            "sentence_max_length": as_int(
+                self._opt("security", "sentence_max_length", 16), 16, 1, 64
+            ),
+            "sentence_keep_punctuation": bool(
+                self._opt("security", "sentence_keep_punctuation", False)
+            ),
+            "date_password_format": str(
+                self._opt("security", "date_password_format", "{date}{weekday}")
+                or "{date}{weekday}"
+            ),
+        }
+
     def _settings(self) -> JmSettings:
         def as_int(value: Any, default: int, low: int, high: int) -> int:
             try:
@@ -92,7 +149,9 @@ class JmComicPlugin(Star):
             allowed = [line.strip() for line in allowed.splitlines() if line.strip()]
 
         send_pdf = bool(self._opt("delivery", "send_pdf", True))
+        send_archive = bool(self._opt("delivery", "send_archive", False))
         return JmSettings(
+            **self._output_kwargs(send_pdf, send_archive),
             client_impl=str(self._opt("network", "client_impl", "html") or "html"),
             proxy_url=str(self._opt("network", "proxy_url", "") or ""),
             cookies=str(self._opt("network", "cookies", "") or ""),
@@ -103,21 +162,22 @@ class JmComicPlugin(Star):
             retry_times=as_int(self._opt("network", "retry_times", 3), 3, 1, 10),
             send_images=bool(self._opt("delivery", "send_images", True)),
             send_pdf=send_pdf,
-            build_pdf=send_pdf,
+            merge_images=bool(self._opt("delivery", "merge_images", True)),
+            send_archive=send_archive,
             pages_per_forward=as_int(self._opt("delivery", "pages_per_forward", 8), 8, 1, 50),
             forward_max_mb=as_int(self._opt("delivery", "forward_max_mb", 3), 3, 0, 50),
             send_interval=as_int(self._opt("delivery", "send_interval", 1), 1, 0, 30),
-            pdf_max_mb=as_int(self._opt("delivery", "pdf_max_mb", 50), 50, 0, 2048),
             max_pages=as_int(self._opt("delivery", "max_pages", 0), 0, 0, 100000),
             max_concurrent=as_int(self._opt("basic", "max_concurrent", 1), 1, 1, 3),
             allowed_sessions=[str(x).strip() for x in allowed if str(x).strip()],
-            keep_files=bool(self._opt("advanced", "keep_files", False)),
             stale_hours=as_int(self._opt("advanced", "stale_hours", 24), 24, 0, 720),
+            password_send_mode=str(self._opt("security", "password_send_mode", "文字") or "文字"),
         )
 
     def _pica_settings(self, settings: JmSettings) -> PicaSettings:
-        """哔咔侧配置：账号/密码/代理 + 复用发送与下载限额设置。"""
+        """哔咔侧配置：账号/密码/代理 + 复用输出加密、发送与下载限额设置。"""
         return PicaSettings(
+            **self._output_kwargs(settings.build_pdf, settings.build_archive),
             account=str(self._opt("pica", "account", "") or "").strip(),
             password=str(self._opt("pica", "password", "") or ""),
             proxy_url=str(self._opt("pica", "proxy_url", "") or "").strip(),
@@ -125,9 +185,6 @@ class JmComicPlugin(Star):
             retries=settings.retry_times,
             image_threads=settings.image_threads,
             max_pages=settings.max_pages,
-            build_pdf=settings.build_pdf,
-            pdf_max_mb=settings.pdf_max_mb,
-            keep_files=settings.keep_files,
         )
 
     def _data_dir(self) -> Path:
@@ -199,12 +256,26 @@ class JmComicPlugin(Star):
         prepared: PreparedAlbum,
         settings: JmSettings,
     ) -> tuple[int, int]:
-        """把图片按批用合并转发发出。返回 (成功条数, 失败条数)。
+        """发送图片：默认按页合并转发（不压缩画质），也可逐张发送。
 
-        不压缩画质：每张都用下载下来的原图。单条请求体过大时改成拆成更多条：
-        每张卡同时受「页数上限 pages_per_forward」和「原图总量上限
+        合并转发时每张卡同时受「页数上限 pages_per_forward」和「原图总量上限
         forward_max_mb」约束，任一超限就另起一条合并转发。
+        返回 (成功条数, 失败条数)。
         """
+        interval = max(0, settings.send_interval)
+        ok = fail = 0
+        if not settings.merge_images:
+            for page in prepared.pages:
+                try:
+                    await event.send(MessageChain([Image.fromFileSystem(str(page.path))]))
+                    ok += 1
+                except Exception:
+                    fail += 1
+                    logger.exception("[jmcomic] 单张图片发送失败：%s", page.path.name)
+                if interval:
+                    await asyncio.sleep(interval)
+            return ok, fail
+
         max_bytes = max(0, int(settings.forward_max_mb or 0)) * 1024 * 1024
         cards = plan_forward_cards(
             prepared.pages,
@@ -219,13 +290,12 @@ class JmComicPlugin(Star):
             self_id = ""
         uin = self_id or "0"
 
-        ok = fail = 0
         nickname = (
             FORWARD_NICKNAME_PICA if getattr(info, "source", "JM") == "PICA" else FORWARD_NICKNAME
         )
         for card in cards:
             content = [Plain(card.header)]
-            content.extend(Image.fromFileSystem(str(p)) for p in card.paths)
+            content.extend(Image.fromFileSystem(str(path)) for path in card.paths)
             node = Node(content=content, name=nickname, uin=uin)
             try:
                 await event.send(MessageChain([Nodes([node])]))
@@ -233,7 +303,7 @@ class JmComicPlugin(Star):
             except Exception:
                 fail += 1
                 logger.exception("[jmcomic] 合并转发发送失败（%s 页）", len(card.paths))
-            await asyncio.sleep(max(0, settings.send_interval))
+            await asyncio.sleep(interval)
         return ok, fail
 
     @staticmethod
@@ -241,17 +311,18 @@ class JmComicPlugin(Star):
         """把文件读成 OneBot 支持的 base64:// URI（不写日志）。"""
         return "base64://" + base64.b64encode(path.read_bytes()).decode("ascii")
 
-    async def _send_pdf(self, event: AstrMessageEvent, pdf: Path) -> bool:
-        """发送 PDF 文件，依次尝试三条路径：
+    async def _send_file(self, event: AstrMessageEvent, file_path: Path) -> bool:
+        """发送 PDF / 压缩包文件，依次尝试三条路径：
 
         1. AstrBot 文件消息段（配置了 callback_api_base 时会自动转成 HTTP 链接，
            NapCat 直接下载，跨容器/跨主机也能用）；
         2. OneBot ``upload_*_file`` 传本地路径（同一文件系统时可用）；
         3. OneBot ``upload_*_file`` 传 ``base64://``（NapCat 读不到 AstrBot 路径时的兜底）。
         """
-        name = pdf.name
+        path = Path(file_path)
+        name = path.name
         try:
-            await event.send(MessageChain([File(name=name, file=str(pdf))]))
+            await event.send(MessageChain([File(name=name, file=str(path))]))
             return True
         except Exception as exc:
             logger.warning("[jmcomic] 文件消息段发送失败，尝试 OneBot 上传接口：%s", exc)
@@ -283,7 +354,7 @@ class JmComicPlugin(Star):
                 )
 
         try:
-            await upload(str(pdf))
+            await upload(str(path))
             return True
         except Exception as exc:
             logger.warning(
@@ -291,19 +362,19 @@ class JmComicPlugin(Star):
             )
 
         try:
-            size = pdf.stat().st_size
+            size = path.stat().st_size
         except OSError:
             return False
-        if size > PDF_INLINE_MAX_BYTES:
+        if size > FILE_INLINE_MAX_BYTES:
             logger.warning(
-                "[jmcomic] PDF 过大（%.1f MB），超过 base64 内联上限 %s MB，未发送：%s",
+                "[jmcomic] 文件过大（%.1f MB），超过 base64 内联上限 %s MB，未发送：%s",
                 size / 1024 / 1024,
-                PDF_INLINE_MAX_BYTES // 1024 // 1024,
+                FILE_INLINE_MAX_BYTES // 1024 // 1024,
                 name,
             )
             return False
         try:
-            file_uri = await asyncio.to_thread(self._file_to_base64_uri, pdf)
+            file_uri = await asyncio.to_thread(self._file_to_base64_uri, path)
             await upload(file_uri)
             return True
         except Exception as exc:
@@ -360,24 +431,87 @@ class JmComicPlugin(Star):
         return f"{state}，每条最多 {settings.pages_per_forward} 页 / 原图上限 {limit}"
 
     @staticmethod
+    def _delivery_config_text(settings: JmSettings) -> str:
+        parts: list[str] = []
+        if settings.send_images:
+            parts.append("图片（合并转发）" if settings.merge_images else "图片（逐张发送）")
+        if settings.send_pdf:
+            parts.append("PDF")
+        if settings.send_archive:
+            parts.append(f"压缩包（{settings.archive_format}）")
+        return "、".join(parts) or "无"
+
+    @staticmethod
+    def _security_config_text(settings: JmSettings) -> str:
+        targets: list[str] = []
+        if settings.send_pdf and settings.encrypt_pdf:
+            targets.append("PDF")
+        if settings.send_archive and settings.encrypt_archive:
+            targets.append("压缩包")
+        if targets:
+            text = (
+                f"{'、'.join(targets)} 已加密（密码来源：{settings.password_source}，"
+                f"发送方式：{settings.password_send_mode}）"
+            )
+        else:
+            text = "未启用加密"
+        if settings.encrypt_names:
+            text += "；输出文件名隐藏：开"
+        return text
+
+    @staticmethod
     def _download_start_lines(settings: JmSettings) -> list[str]:
-        if not settings.send_images:
-            return ["开始下载并生成 PDF，完成后单独发送。"]
-        if not settings.send_pdf:
-            return ["开始下载，完成后用合并转发发送图片。"]
-        return ["开始下载，稍后先合并转发图片，再单独发送 PDF。"]
+        parts: list[str] = []
+        if settings.send_images:
+            parts.append("合并转发图片" if settings.merge_images else "逐张发送图片")
+        if settings.send_pdf:
+            parts.append("发送 PDF")
+        if settings.send_archive:
+            parts.append(f"发送 {settings.archive_format} 压缩包")
+        if not parts:
+            return []
+        encrypted = (settings.send_pdf and settings.encrypt_pdf) or (
+            settings.send_archive and settings.encrypt_archive
+        )
+        tail = "；加密文件会先发送密码" if encrypted else ""
+        return [f"开始下载，完成后{'、'.join(parts)}{tail}。"]
 
     async def _run_request(self, event: AstrMessageEvent, aid: str) -> None:
         settings = self._settings()
         if not self._allowed(event, settings):
             await self._reply(event, "当前会话未授权使用 JM 下载。")
             return
-        if settings.send_images is False and settings.send_pdf is False:
-            await self._reply(event, "插件配置里图片与 PDF 发送都已关闭，没有可发送的内容。")
+        if not (settings.send_images or settings.send_pdf or settings.send_archive):
+            await self._reply(event, "插件配置里图片、PDF、压缩包发送都已关闭，没有可发送的内容。")
             return
         await self._run_guarded(
             event, f"JM{aid}", lambda: self._process(event, aid, settings), settings
         )
+
+    async def _send_password(
+        self,
+        event: AstrMessageEvent,
+        password: str,
+        work_dir: Path,
+        settings: JmSettings,
+    ) -> None:
+        """把密码按配置用文字和/或图片发给用户；密码原文绝不写入日志。"""
+        mode = str(settings.password_send_mode or "文字").strip()
+        want_image = "图片" in mode
+        want_text = "文字" in mode or not want_image
+        text = f"🔐 加密文件的密码：\n{password}"
+        if want_text:
+            await self._reply(event, text)
+        if not want_image:
+            return
+        image_path = Path(work_dir) / "password.png"
+        try:
+            rendered = await asyncio.to_thread(render_password_image, password, image_path)
+            await event.send(MessageChain([Image.fromFileSystem(str(rendered))]))
+        except Exception as exc:
+            logger.warning("[jmcomic] 密码图片生成/发送失败（%s）", type(exc).__name__)
+            if not want_text:
+                await self._reply(event, text)
 
     async def _deliver(
         self,
@@ -388,33 +522,40 @@ class JmComicPlugin(Star):
         settings: JmSettings,
         started: float,
     ) -> None:
-        """下载完成后统一发送：合并转发图片 → 单独发送 PDF → 失败提示。"""
+        """下载完成后统一发送：图片 →（必要时密码）→ PDF / 压缩包 → 失败提示。"""
         if settings.send_images and prepared.pages:
             ok, fail = await self._send_pages(event, info, prepared, settings)
-            logger.info("[jmcomic] %s 合并转发：成功 %s 条，失败 %s 条", label, ok, fail)
+            mode = "合并转发" if settings.merge_images else "图片"
+            logger.info("[jmcomic] %s %s发送：成功 %s 条，失败 %s 条", label, mode, ok, fail)
             if fail and not ok:
                 await self._reply(
                     event,
-                    f"合并转发发送失败（共 {fail} 条）。可能是当前平台不支持或图片过多，"
-                    "详情见日志。",
+                    f"{mode}发送失败（共 {fail} 条）。可能是当前平台不支持或图片过多，详情见日志。",
                 )
 
-        if settings.send_pdf and prepared.pdfs:
-            failed_pdfs: list[Path] = []
-            for pdf in prepared.pdfs:
-                if not await self._send_pdf(event, pdf):
-                    failed_pdfs.append(pdf)
-                await asyncio.sleep(max(0, settings.send_interval))
-            if failed_pdfs:
-                kept = await asyncio.to_thread(self._keep_failed_pdfs, failed_pdfs, settings)
-                await self._reply(
-                    event,
-                    "PDF 发送失败（可能超出文件大小限制，或 NapCat 读不到 AstrBot 的本地文件）。"
-                    "若 NapCat 与 AstrBot 不在同一容器/主机，请在 AstrBot 配置里设置 "
-                    "callback_api_base（填 NapCat 能访问到的 AstrBot 地址，例如 "
-                    "http://<AstrBot容器名>:6185）。"
-                    + (f"文件已保留在服务器：{kept}" if kept else ""),
-                )
+        files: list[Path] = []
+        if settings.send_pdf:
+            files.extend(prepared.pdfs)
+        if settings.send_archive:
+            files.extend(prepared.archives)
+
+        if files and prepared.password:
+            await self._send_password(event, prepared.password, prepared.work_dir, settings)
+
+        failed_files: list[Path] = []
+        for file_path in files:
+            if not await self._send_file(event, file_path):
+                failed_files.append(file_path)
+            await asyncio.sleep(max(0, settings.send_interval))
+        if failed_files:
+            kept = await asyncio.to_thread(self._keep_failed_files, failed_files)
+            await self._reply(
+                event,
+                "文件发送失败（可能超出文件大小限制，或 NapCat 读不到 AstrBot 的本地文件）。"
+                "若 NapCat 与 AstrBot 不在同一容器/主机，请在 AstrBot 配置里设置 "
+                "callback_api_base（填 NapCat 能访问到的 AstrBot 地址，例如 "
+                "http://<AstrBot容器名>:6185）。" + (f"文件已保留在服务器：{kept}" if kept else ""),
+            )
 
         notes: list[str] = []
         if prepared.failed_chapters or prepared.failed_images:
@@ -426,10 +567,11 @@ class JmComicPlugin(Star):
             await self._reply(event, "注意：" + " ".join(notes))
 
         logger.info(
-            "[jmcomic] %s 处理完成：%s 页，%s 个 PDF，耗时 %.1fs",
+            "[jmcomic] %s 处理完成：%s 页，%s 个 PDF，%s 个压缩包，耗时 %.1fs",
             label,
             len(prepared.pages),
             len(prepared.pdfs),
+            len(prepared.archives),
             time.perf_counter() - started,
         )
 
@@ -492,8 +634,10 @@ class JmComicPlugin(Star):
             await self._reply(event, "当前会话未授权使用下载功能。")
             return
         kind, value = target
-        if kind == "id" and settings.send_images is False and settings.send_pdf is False:
-            await self._reply(event, "插件配置里图片与 PDF 发送都已关闭，没有可发送的内容。")
+        if kind == "id" and not (
+            settings.send_images or settings.send_pdf or settings.send_archive
+        ):
+            await self._reply(event, "插件配置里图片、PDF、压缩包发送都已关闭，没有可发送的内容。")
             return
         label = f"哔咔{value}" if kind == "id" else f"哔咔搜索「{shorten(value, 12)}」"
         await self._run_guarded(
@@ -582,18 +726,18 @@ class JmComicPlugin(Star):
             if prepared is not None and not settings.keep_files:
                 await asyncio.to_thread(shutil.rmtree, str(prepared.work_dir), True)
 
-    def _keep_failed_pdfs(self, pdfs: list[Path], settings: JmSettings) -> str:
-        """把发送失败的 PDF 挪到 failed 目录，避免随工作目录一起被清掉。"""
+    def _keep_failed_files(self, files: list[Path]) -> str:
+        """把发送失败的 PDF / 压缩包挪到 failed 目录，避免随工作目录一起被清掉。"""
         target_dir = self._data_dir() / "failed"
         target_dir.mkdir(parents=True, exist_ok=True)
         kept: list[str] = []
-        for pdf in pdfs:
+        for item in files:
             try:
-                dst = target_dir / pdf.name
-                shutil.move(str(pdf), str(dst))
+                dst = target_dir / item.name
+                shutil.move(str(item), str(dst))
                 kept.append(str(dst))
             except Exception:
-                logger.exception("[jmcomic] 保留失败 PDF 出错：%s", pdf)
+                logger.exception("[jmcomic] 保留失败文件出错：%s", item)
         return "; ".join(kept)
 
     async def _safe_run(self, event: AstrMessageEvent, aid: str) -> None:
@@ -724,10 +868,15 @@ class JmComicPlugin(Star):
             "当前配置：",
             f"• 账号：{account_state}",
             f"• 代理：{proxy_state}",
-            f"• 合并转发图片：{self._forward_config_text(settings)}",
-            f"• 单独发送 PDF：{'开' if settings.send_pdf else '关'}"
-            + f"，单卷上限 {settings.pdf_max_mb} MB（0 为不限制）",
+            f"• 发送内容：{self._delivery_config_text(settings)}",
+            f"• 图片：{self._forward_config_text(settings)}",
+            f"• PDF：{'开' if settings.send_pdf else '关'}"
+            + f"（单卷上限 {settings.pdf_max_mb} MB，0 为不限制）",
+            f"• 压缩包：{'开' if settings.send_archive else '关'}"
+            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB）",
+            f"• 加密：{self._security_config_text(settings)}",
             "• 网络：哔咔接口 picaapi.picacomic.com，国内一般可直连",
+            "• 发送 / 加密 / 密码相关设置只能在 AstrBot 插件配置中修改",
         ]
         if settings.allowed_sessions:
             lines.append(f"• 访问白名单：{len(settings.allowed_sessions)} 个会话")
@@ -750,14 +899,19 @@ class JmComicPlugin(Star):
             f"• 代理：{proxy_state}",
             f"• Cookie：{'已配置' if settings.cookies.strip() else '未配置（仅登录可见的内容会失败）'}",
             f"• 同时下载：{settings.max_concurrent} 个任务",
-            f"• 合并转发图片：{self._forward_config_text(settings)}",
-            f"• 单独发送 PDF：{'开' if settings.send_pdf else '关'}"
-            + f"，单卷上限 {settings.pdf_max_mb} MB（0 为不限制）",
+            f"• 发送内容：{self._delivery_config_text(settings)}",
+            f"• 图片：{self._forward_config_text(settings)}",
+            f"• PDF：{'开' if settings.send_pdf else '关'}"
+            + f"（单卷上限 {settings.pdf_max_mb} MB，0 为不限制）",
+            f"• 压缩包：{'开' if settings.send_archive else '关'}"
+            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB）",
+            f"• 加密：{self._security_config_text(settings)}",
         ]
         if settings.allowed_sessions:
             lines.append(f"• 访问白名单：{len(settings.allowed_sessions)} 个会话")
         lines.append("• 网络自检：/jmnet")
         lines.append("• 哔咔（Picacomic）：/picahelp")
+        lines.append("• 发送 / 加密 / 密码相关设置只能在 AstrBot 插件配置中修改")
         await self._reply(event, "\n".join(lines))
         event.stop_event()
 

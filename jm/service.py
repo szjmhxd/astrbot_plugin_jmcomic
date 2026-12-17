@@ -16,8 +16,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .archives import ArchiveError
 from .models import AlbumHandle, AlbumInfo, PageRef, PreparedAlbum
-from .pdf import PdfBuildError, build_pdfs, validate_pdf
+from .packaging import OutputSettings, PackagingError, produce_outputs
+from .pdf import PdfBuildError
 from .utils import parse_cookies, sanitize_filename
 
 
@@ -30,29 +32,28 @@ class JmDependencyError(JmServiceError):
 
 
 @dataclass(slots=True)
-class JmSettings:
-    """插件配置快照。"""
+class JmSettings(OutputSettings):
+    """插件配置快照（输出/加密字段继承自 OutputSettings）。"""
 
     client_impl: str = "html"
     proxy_url: str = ""
     cookies: str = ""
-    timeout: int = 20
     domain_list: list[str] = field(default_factory=list)
     image_threads: int = 8
     photo_threads: int = 2
     retry_times: int = 3
     send_images: bool = True
     send_pdf: bool = True
-    build_pdf: bool = True
+    merge_images: bool = True
+    send_archive: bool = False
     pages_per_forward: int = 8
     forward_max_mb: int = 3
     send_interval: int = 1
-    pdf_max_mb: int = 50
     max_pages: int = 0
     max_concurrent: int = 1
     allowed_sessions: list[str] = field(default_factory=list)
-    keep_files: bool = False
     stale_hours: int = 24
+    password_send_mode: str = "文字"
 
 
 def _proxy_dict(proxy_url: str) -> dict[str, str] | None:
@@ -176,7 +177,16 @@ def friendly_error(exc: BaseException) -> str:
         return "所有 JM 入口都请求失败：当前网络直连不通。请配置代理后用 /jmnet 自检。"
     if "JsonResolveFail" in name or "ResponseUnexpected" in name:
         return "JM 返回了异常响应（可能被风控或域名失效）。可尝试换代理节点，或过一会儿再试。"
-    if isinstance(exc, (JmDependencyError, JmServiceError, PdfBuildError)):
+    if isinstance(
+        exc,
+        (
+            JmDependencyError,
+            JmServiceError,
+            PdfBuildError,
+            ArchiveError,
+            PackagingError,
+        ),
+    ):
         return text
     short = " ".join(text.split())
     if len(short) > 160:
@@ -249,7 +259,6 @@ class JmService:
         self.work_root.mkdir(parents=True, exist_ok=True)
         work_dir = self.work_root / job_id
         work_dir.mkdir(parents=True, exist_ok=True)
-        pdf_dir = work_dir / "pdf"
 
         try:
             option = self._new_option(work_dir)
@@ -266,32 +275,25 @@ class JmService:
                     "没有下载到任何图片：所有章节可能都失败了，请用 /jmnet 检查网络或稍后重试。"
                 )
 
-            pdfs: list[Path] = []
-            if self.settings.build_pdf:
-                pdf_dir.mkdir(parents=True, exist_ok=True)
-                stem = sanitize_filename(f"JM{info.album_id} {info.name}", 80)
-                max_bytes = max(0, _safe_int(self.settings.pdf_max_mb, 50)) * 1024 * 1024
-                pdfs = build_pdfs(
-                    [p.path for p in pages],
-                    pdf_dir,
-                    stem,
-                    max_bytes=max_bytes,
-                )
-                for pdf in pdfs:
-                    validate_pdf(pdf)
+            stem = sanitize_filename(f"JM{info.album_id} {info.name}", 80)
+            bundle = produce_outputs(pages, work_dir, stem, self.settings, self._log)
 
             self._log.info(
-                "[jmcomic] JM%s 已下载 %s 页（失败 %s 页 / %s 章），生成 %s 个 PDF",
+                "[jmcomic] JM%s 已下载 %s 页（失败 %s 页 / %s 章），生成 %s 个 PDF、%s 个压缩包",
                 info.album_id,
                 len(pages),
                 failed_images,
                 failed_chapters,
-                len(pdfs),
+                len(bundle.pdfs),
+                len(bundle.archives),
             )
             return PreparedAlbum(
                 info=info,
                 pages=pages,
-                pdfs=pdfs,
+                pdfs=bundle.pdfs,
+                archives=bundle.archives,
+                password=bundle.password,
+                password_source=bundle.password_source,
                 failed_images=failed_images,
                 failed_chapters=failed_chapters,
                 work_dir=work_dir,
