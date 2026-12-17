@@ -30,6 +30,7 @@ from astrbot.api.message_components import File, Image, Node, Nodes, Plain
 from astrbot.api.star import Context, Star, StarTools
 
 from .jm.models import AlbumInfo, PreparedAlbum
+from .jm.packaging import FILE_INLINE_MAX_BYTES
 from .jm.password_image import render_password_image
 from .jm.service import JmService, JmSettings, cleanup_stale_work_dirs, friendly_error
 from .jm.utils import format_album_summary, parse_album_id, plan_forward_cards, shorten
@@ -42,16 +43,11 @@ from .pica.utils import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_jmcomic"
-PLUGIN_VERSION = "v1.4.0"
+PLUGIN_VERSION = "v1.4.1"
 
 # 合并转发节点里的发送者昵称；JM 用固定昵称，哔咔按来源显示。
 FORWARD_NICKNAME = "JM"
 FORWARD_NICKNAME_PICA = "哔咔"
-
-# PDF / 压缩包通过 OneBot 上传接口以 base64 内联发送的文件大小上限。
-# NapCat 与 AstrBot 不在同一文件系统时本地路径不可见，base64 是跨容器的兜底；
-# 过大文件在配置 callback_api_base 之前无法可靠发送，直接提示保留位置。
-FILE_INLINE_MAX_BYTES = 48 * 1024 * 1024
 
 
 class JmComicPlugin(Star):
@@ -89,11 +85,11 @@ class JmComicPlugin(Star):
 
         return {
             "build_pdf": send_pdf,
-            "pdf_max_mb": as_int(self._opt("delivery", "pdf_max_mb", 50), 50, 0, 2048),
+            "pdf_max_mb": as_int(self._opt("delivery", "pdf_max_mb", 40), 40, 0, 2048),
             "keep_files": bool(self._opt("advanced", "keep_files", False)),
             "build_archive": send_archive,
             "archive_format": str(self._opt("delivery", "archive_format", "zip") or "zip"),
-            "archive_max_mb": as_int(self._opt("delivery", "archive_max_mb", 50), 50, 0, 2048),
+            "archive_max_mb": as_int(self._opt("delivery", "archive_max_mb", 40), 40, 0, 2048),
             "encrypt_pdf": bool(self._opt("security", "encrypt_pdf", False)),
             "encrypt_archive": bool(self._opt("security", "encrypt_archive", False)),
             "encrypt_names": bool(self._opt("security", "encrypt_names", False)),
@@ -551,10 +547,14 @@ class JmComicPlugin(Star):
             kept = await asyncio.to_thread(self._keep_failed_files, failed_files)
             await self._reply(
                 event,
-                "文件发送失败（可能超出文件大小限制，或 NapCat 读不到 AstrBot 的本地文件）。"
-                "若 NapCat 与 AstrBot 不在同一容器/主机，请在 AstrBot 配置里设置 "
-                "callback_api_base（填 NapCat 能访问到的 AstrBot 地址，例如 "
-                "http://<AstrBot容器名>:6185）。" + (f"文件已保留在服务器：{kept}" if kept else ""),
+                "文件发送失败：单个文件超过 "
+                f"{FILE_INLINE_MAX_BYTES // 1024 // 1024} MB 内联上限、平台文件大小限制，"
+                "或 NapCat 读不到 AstrBot 的本地文件。已按插件里「单卷 PDF / 压缩包大小上限」"
+                "自动拆卷，若仍失败可在插件配置中调低该上限（默认 40 MB），"
+                "或把「发送图片」设为逐张发送。若 NapCat 与 AstrBot 不在同一容器/主机，"
+                "可在 AstrBot 配置里设置 callback_api_base（填 NapCat 能访问到的 AstrBot 地址，"
+                "例如 http://<AstrBot容器名>:6185）。"
+                + (f"文件已保留在服务器：{kept}" if kept else ""),
             )
 
         notes: list[str] = []
@@ -871,9 +871,9 @@ class JmComicPlugin(Star):
             f"• 发送内容：{self._delivery_config_text(settings)}",
             f"• 图片：{self._forward_config_text(settings)}",
             f"• PDF：{'开' if settings.send_pdf else '关'}"
-            + f"（单卷上限 {settings.pdf_max_mb} MB，0 为不限制）",
+            + f"（单卷上限 {settings.pdf_max_mb} MB，实际不超过 48 MB）",
             f"• 压缩包：{'开' if settings.send_archive else '关'}"
-            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB）",
+            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB，实际不超过 48 MB）",
             f"• 加密：{self._security_config_text(settings)}",
             "• 网络：哔咔接口 picaapi.picacomic.com，国内一般可直连",
             "• 发送 / 加密 / 密码相关设置只能在 AstrBot 插件配置中修改",
@@ -902,9 +902,9 @@ class JmComicPlugin(Star):
             f"• 发送内容：{self._delivery_config_text(settings)}",
             f"• 图片：{self._forward_config_text(settings)}",
             f"• PDF：{'开' if settings.send_pdf else '关'}"
-            + f"（单卷上限 {settings.pdf_max_mb} MB，0 为不限制）",
+            + f"（单卷上限 {settings.pdf_max_mb} MB，实际不超过 48 MB）",
             f"• 压缩包：{'开' if settings.send_archive else '关'}"
-            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB）",
+            + f"（{settings.archive_format} 格式，单卷上限 {settings.archive_max_mb} MB，实际不超过 48 MB）",
             f"• 加密：{self._security_config_text(settings)}",
         ]
         if settings.allowed_sessions:

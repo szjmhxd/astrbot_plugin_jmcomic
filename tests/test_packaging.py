@@ -23,7 +23,12 @@ from astrbot_plugin_jmcomic.jm.archives import (
     write_archive,
 )
 from astrbot_plugin_jmcomic.jm.models import PageRef
-from astrbot_plugin_jmcomic.jm.packaging import OutputSettings, produce_outputs
+from astrbot_plugin_jmcomic.jm.packaging import (
+    FILE_INLINE_MAX_BYTES,
+    OutputSettings,
+    effective_part_bytes,
+    produce_outputs,
+)
 from astrbot_plugin_jmcomic.jm.pdf import PdfBuildError, build_pdfs, protect_pdf, validate_pdf
 
 from tests.stubs import RecordingLogger
@@ -230,6 +235,26 @@ class ArchiveTest(unittest.TestCase):
                 build_archives([], tmp_dir, "T", "zip", renderer=renderer),
                 [],
             )
+
+
+class EffectivePartBytesTest(unittest.TestCase):
+    """单卷上限必须钳制在 base64 内联上限以内，否则拆出来的卷依旧发不出去。"""
+
+    def test_default_and_normal_values(self):
+        self.assertEqual(effective_part_bytes(40), 40 * 1024 * 1024)
+        self.assertEqual(effective_part_bytes(15), 15 * 1024 * 1024)
+        self.assertEqual(effective_part_bytes("30"), 30 * 1024 * 1024)
+        self.assertEqual(effective_part_bytes(48), FILE_INLINE_MAX_BYTES)
+
+    def test_oversize_and_zero_clamped_to_inline_limit(self):
+        self.assertEqual(effective_part_bytes(50), FILE_INLINE_MAX_BYTES)
+        self.assertEqual(effective_part_bytes(2048), FILE_INLINE_MAX_BYTES)
+        self.assertEqual(effective_part_bytes(0), FILE_INLINE_MAX_BYTES)
+        self.assertEqual(effective_part_bytes(-3), FILE_INLINE_MAX_BYTES)
+
+    def test_invalid_falls_back_to_default(self):
+        self.assertEqual(effective_part_bytes("bad"), 40 * 1024 * 1024)
+        self.assertEqual(effective_part_bytes(None, 25), 25 * 1024 * 1024)
 
 
 class ProduceOutputsTest(unittest.TestCase):

@@ -10,8 +10,8 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 - **双数据源**：JM（`/jm`）与哔咔 Picacomic（`/pica`）共用同一条交付链路。
 - **发送类型可选**：图片、PDF、压缩包三种分别开关，可只发其中一种或任意组合。
 - **图片合并可选**：`merge_images` 开启时按页合并转发（原图不压缩，每条页数与原图总大小双上限，超限拆条）；关闭时逐张单独发送。
-- **PDF 单独发送**：整本合成一个 PDF；超过 `pdf_max_mb` 自动按页对半拆卷。文件消息段 / 本地路径上传失败时改用 `base64://` 交给 OneBot 兜底。
-- **压缩包**：支持 `zip`（AES-256 内容加密）与 `7z`（AES-256 + 可加密内部文件名），超过 `archive_max_mb` 自动按页拆分多卷。
+- **PDF 单独发送**：整本合成一个 PDF；超过 `pdf_max_mb`（默认 40 MB）自动按页对半拆卷。PDF 内嵌为无损图片，所以体积可能比原图 / 压缩包大不少（例如 36 页原图约 47 MB 的 WebP，PDF 无损封装约 97 MB），拆成 3–4 卷后每卷都能送达。文件消息段 / 本地路径上传失败时改用 `base64://` 交给 OneBot 兜底。
+- **压缩包**：支持 `zip`（AES-256 内容加密）与 `7z`（AES-256 + 可加密内部文件名），超过 `archive_max_mb`（默认 40 MB）自动按页拆分多卷。
 - **加密与密码**：PDF / 压缩包可分别加密；密码可选固定、随机（数字/大小写字母/特殊字符/汉字，汉字来源与长度可设）、开放 API 句子或当天日期星期；密码以文字和/或图片随文件发送。
 - **文件名隐藏**：可把输出 PDF / 压缩包改名为随机字符并清空 PDF 元数据，7z 压缩包同时加密内部文件名。
 - **访问白名单**：可指定只允许某些群号 / QQ 号使用，留空不限制。
@@ -110,8 +110,8 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 | `archive_format` | `zip` | 压缩包格式：`zip` 或 `7z` |
 | `pages_per_forward` | `8` | 每条合并转发最多包含的页数（1–50）；还会受 `forward_max_mb` 约束，任一超限即拆下一条 |
 | `forward_max_mb` | `3` | 单条合并转发原图总大小上限（MB，0–50，`0` 不限制）。**不改画质**，超限时拆成更多条合并转发；单张原图本身超限也会单独一条发送。base64 内联后体积约为原图的 1.33 倍 |
-| `pdf_max_mb` | `50` | 单卷 PDF 上限（MB），`0` 不限制。超限按页对半拆卷成多个文件 |
-| `archive_max_mb` | `50` | 单卷压缩包上限（MB），`0` 不限制。超限按页对半拆成多个压缩包 |
+| `pdf_max_mb` | `40` | 单卷 PDF 上限（MB），超限按页对半拆卷成多个文件。跨容器只能走 `base64://`（上限 48 MB），因此本项超过 `48` 或填 `0` 都按 `48 MB` 处理，避免拆出的卷仍然发不出去 |
+| `archive_max_mb` | `40` | 单卷压缩包上限（MB），超限按页对半拆成多个压缩包。同样钳制到 `48 MB` |
 | `send_interval` | `1` | 相邻两条发送的间隔秒数 |
 | `max_pages` | `0` | 单本页数上限，`0` 不限制。超限会先回复名称再拒绝下载 |
 
@@ -186,8 +186,8 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
        └─ ID：PicaService.fetch_comic → 回复名称/作者/章节/页数
             └─ PicaService.download（逐章拉图片列表，线程池下载，尾字节改写 MD5）→ produce_outputs
   ↓ produce_outputs（JM / 哔咔共用）
-  ├─ 按配置生成 PDF（img2pdf；超 pdf_max_mb 拆卷）
-  ├─ 按配置生成压缩包（zip / 7z；超 archive_max_mb 拆卷）
+  ├─ 按配置生成 PDF（img2pdf 无损封装；超 pdf_max_mb 且不超过 48 MB 拆卷）
+  ├─ 按配置生成压缩包（zip / 7z；超 archive_max_mb 且不超过 48 MB 拆卷）
   ├─ 需要加密时生成一次密码 → pypdf AES-256 / pyzipper AES-256 / py7zr AES-256
   └─ encrypt_names：输出文件改随机名、清 PDF 元数据、7z 加密内部文件名
   ↓ 统一交付
@@ -215,8 +215,9 @@ AstrBot 插件：发一个 JM 号码（或哔咔 Picacomic 作品 ID / 关键词
 
 **发送 PDF / 压缩包时失败 / 没有收到文件**
 
-- QQ 对群文件、私聊文件的大小和频率都有限制，先看 `pdf_max_mb` / `archive_max_mb` 是否过大（建议 30–50）。
-- 发送顺序：页面文件消息段 → OneBot `upload_group_file` / `upload_private_file`（本地路径）→ OneBot 上传接口传 `base64://`（上限 48MB）。全部失败时文件会保留到 `failed/`，回复里给出服务器路径，日志里有异常摘要。
+- QQ 对群文件、私聊文件的大小和频率都有限制；跨容器时实际上限是 base64 内联的 48 MB。`pdf_max_mb` / `archive_max_mb` 默认 40 MB，超过 48 或填 0 会被钳制为 48 MB 自动拆卷，一般无需手动调整；若拆出的单卷仍超过 48 MB（单页图片本身就太大）看日志里的「单卷仍超过发送上限」警告。
+- 发送顺序：页面文件消息段 → OneBot `upload_group_file` / `upload_private_file`（本地路径）→ OneBot 上传接口传 `base64://`（上限 48MB，含 base64 膨胀后请求约 64MB）。全部失败时文件会保留到 `failed/`，回复里给出服务器路径，日志里有异常摘要。
+- PDF 比压缩包大是正常的：JM 下载到的图片多为 WebP，压缩包直接存原文件（约等于原图总大小），而 PDF 不支持 WebP，插件用无损方式把解码后的像素写进 PDF（不改画质），36 页可能从 47 MB 涨到 ~97 MB，按 40 MB 拆成 3–4 个 PDF 分卷发送即可。若更在意体积可关闭 `send_pdf`、只发压缩包或图片。
 - **NapCat 与 AstrBot 不在同一容器 / 主机时**，NapCat 读不到 AstrBot 的 `/AstrBot/data/...` 路径，会报 `ENOENT: no such file or directory, realpath '/AstrBot/data/...'`。在 AstrBot 配置里设置 `callback_api_base` 为 NapCat 能访问到的 AstrBot 地址（例如 `http://astrbot:6185` 或局域网 IP:端口），插件会改用 HTTP 下载链接，不再依赖共享文件系统。不设置时只能靠 base64 兜底。
 - 部分 OneBot 实现（NapCat / Lagrange 版本差异）对私聊文件支持不一致。群聊优先测试。
 
@@ -267,7 +268,7 @@ ruff format .
 ruff check .
 ```
 
-当前测试 111 项，覆盖号码 / 哔咔 ID 解析、Cookie 解析、文件名清理、合并转发分片（页数与原图体积双上限）、PDF 拆卷与校验、下载结果排序、option 映射、异常翻译、失败清理、遗留目录清理、哔咔签名 / 登录态 / 服务层、密码生成（固定/随机/汉字来源/日期星期/句子 API/密码图片）、PDF / ZIP / 7z 加密、名称隐藏、输出编排、配置 schema 与日志规范。
+当前测试 114 项，覆盖号码 / 哔咔 ID 解析、Cookie 解析、文件名清理、合并转发分片（页数与原图体积双上限）、PDF 拆卷与校验、下载结果排序、option 映射、异常翻译、失败清理、遗留目录清理、哔咔签名 / 登录态 / 服务层、密码生成（固定/随机/汉字来源/日期星期/句子 API/密码图片）、PDF / ZIP / 7z 加密、名称隐藏、输出编排、配置 schema 与日志规范。
 
 ```text
 astrbot_plugin_jmcomic/

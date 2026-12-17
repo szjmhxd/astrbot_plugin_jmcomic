@@ -19,6 +19,11 @@ from .pdf import PdfBuildError, build_pdfs, clear_pdf_metadata, protect_pdf, val
 
 _MB = 1024 * 1024
 
+# PDF / 压缩包通过 OneBot 上传接口以 base64 内联发送的文件大小上限。
+# NapCat 与 AstrBot 不在同一文件系统时本地路径不可见，base64 是跨容器的兜底；
+# 超过该上限的文件无法送达，因此分卷上限一律钳制到这里。
+FILE_INLINE_MAX_BYTES = 48 * _MB
+
 
 @dataclass(slots=True)
 class OutputSettings:
@@ -26,11 +31,11 @@ class OutputSettings:
 
     timeout: int = 20
     build_pdf: bool = True
-    pdf_max_mb: int = 50
+    pdf_max_mb: int = 40
     keep_files: bool = False
     build_archive: bool = False
     archive_format: str = "zip"
-    archive_max_mb: int = 50
+    archive_max_mb: int = 40
     encrypt_pdf: bool = False
     encrypt_archive: bool = False
     encrypt_names: bool = False
@@ -70,8 +75,17 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
-def _max_bytes(mb: Any, default: int) -> int:
-    return max(0, _safe_int(mb, default)) * _MB
+def effective_part_bytes(mb: Any, default: int = 40) -> int:
+    """把配置的单卷上限（MB）换算成字节，并钳制到可内联发送的上限。
+
+    ``0``（配置里表示不限制）与超过 :data:`FILE_INLINE_MAX_BYTES` 的取值都按
+    48 MB 处理：跨容器时只有 base64 内联能送达，超过上限的文件发了也会失败，
+    不如提前按页拆卷。
+    """
+    raw = max(0, _safe_int(mb, default)) * _MB
+    if raw <= 0 or raw > FILE_INLINE_MAX_BYTES:
+        return FILE_INLINE_MAX_BYTES
+    return raw
 
 
 def _obfuscate_names(paths: list[Path]) -> list[Path]:
@@ -139,7 +153,7 @@ def produce_outputs(
                 image_paths,
                 pdf_dir,
                 stem,
-                max_bytes=_max_bytes(settings.pdf_max_mb, 50),
+                max_bytes=effective_part_bytes(settings.pdf_max_mb, 40),
             )
         except PdfBuildError:
             raise
@@ -165,7 +179,7 @@ def produce_outputs(
                 archive_dir,
                 stem,
                 fmt=fmt,
-                max_bytes=_max_bytes(settings.archive_max_mb, 50),
+                max_bytes=effective_part_bytes(settings.archive_max_mb, 40),
                 password=password if settings.encrypt_archive else "",
                 encrypt_names=bool(settings.encrypt_names and password and fmt == "7z"),
             )
@@ -181,4 +195,25 @@ def produce_outputs(
         bundle.pdfs = _obfuscate_names(bundle.pdfs)
         bundle.archives = _obfuscate_names(bundle.archives)
 
+    _warn_oversize(bundle.pdfs, "PDF", log)
+    _warn_oversize(bundle.archives, "压缩包", log)
     return bundle
+
+
+def _warn_oversize(paths: Sequence[Path], label: str, log: Any) -> None:
+    """单卷仍超过内联上限（通常是单页就太大）时提前警告，便于排查发送失败。"""
+    if log is None:
+        return
+    for path in paths:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size > FILE_INLINE_MAX_BYTES:
+            log.warning(
+                "[jmcomic] %s 单卷 %.1f MB 仍超过发送上限 %s MB（单页过大，无法再拆）：%s",
+                label,
+                size / _MB,
+                FILE_INLINE_MAX_BYTES // _MB,
+                path.name,
+            )
