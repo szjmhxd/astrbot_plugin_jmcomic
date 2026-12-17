@@ -9,6 +9,12 @@
         "type": "bool",
         "default": true,
         "hint": "开启后，私聊里单独发送一串数字（如 422866）就会开始查询并下载；群聊里始终需要 /jm 号码，避免误触发。"
+      },
+      "max_concurrent": {
+        "description": "同时处理的漫画数量",
+        "type": "int",
+        "default": 1,
+        "hint": "取值 1-3。超出数量的请求会排队并提示「已排队」。NAS 带宽有限建议保持 1。"
       }
     }
   },
@@ -60,6 +66,18 @@
     "description": "网络与代理",
     "hint": "JM 域名在国内直连时好时坏：实测网页客户端（html）直连可用，接口客户端（api）多数域名不通；代理可用但节点地区受限时会返回 403。用 /jmnet 自检。",
     "items": {
+      "cookies": {
+        "description": "登录 Cookie（可选）",
+        "type": "string",
+        "default": "",
+        "hint": "仅登录可见的作品需要。登录 18comic 后从浏览器复制 Cookie 字符串，格式 k=v; k2=v2。只保存在插件配置里，不会写入日志。"
+      },
+      "timeout": {
+        "description": "单次请求超时（秒）",
+        "type": "int",
+        "default": 20,
+        "hint": "取值 5-120。网络慢或代理延迟高时调大。"
+      },
       "client_impl": {
         "description": "客户端类型",
         "type": "string",
@@ -87,6 +105,12 @@
         "type": "int",
         "default": 8,
         "hint": "取值 1-32。NAS 性能有限建议 6-10，过大容易被 JM 限流或占用带宽。"
+      },
+      "photo_threads": {
+        "description": "章节下载并发数",
+        "type": "int",
+        "default": 2,
+        "hint": "取值 1-16。同时下载的章节数，越大越快但更容易被站点限流。"
       },
       "retry_times": {
         "description": "请求重试次数",
@@ -119,6 +143,12 @@
         "type": "bool",
         "default": false,
         "hint": "开启后不删除下载的图片与生成的 PDF，便于排障；路径在 plugindata/astrbot_plugin_jmcomic/work 下，记得定期清理。"
+      },
+      "stale_hours": {
+        "description": "清理超过 N 小时的遗留临时目录",
+        "type": "int",
+        "default": 24,
+        "hint": "取值 0-720，0 表示不清理。每次开始下载前顺手删除 work 目录下超过这个时长未被改动的旧任务目录（例如进程被强杀后留下的）。"
       }
     }
   }

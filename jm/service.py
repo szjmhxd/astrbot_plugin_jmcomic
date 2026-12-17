@@ -7,6 +7,7 @@ jmcomic / img2pdf 均在函数内延迟导入，缺依赖时给出可读的报�
 from __future__ import annotations
 
 import shutil
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -16,8 +17,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .models import AlbumHandle, AlbumInfo, PageRef, PreparedAlbum
-from .pdf import PdfBuildError, build_pdfs
-from .utils import sanitize_filename
+from .pdf import PdfBuildError, build_pdfs, validate_pdf
+from .utils import parse_cookies, sanitize_filename
 
 
 class JmServiceError(RuntimeError):
@@ -34,18 +35,23 @@ class JmSettings:
 
     client_impl: str = "html"
     proxy_url: str = ""
+    cookies: str = ""
+    timeout: int = 20
     domain_list: list[str] = field(default_factory=list)
     image_threads: int = 8
+    photo_threads: int = 2
     retry_times: int = 3
     send_images: bool = True
     send_pdf: bool = True
     build_pdf: bool = True
-    pages_per_forward: int = 12
+    pages_per_forward: int = 8
     send_interval: int = 1
     pdf_max_mb: int = 50
     max_pages: int = 0
+    max_concurrent: int = 1
     allowed_sessions: list[str] = field(default_factory=list)
     keep_files: bool = False
+    stale_hours: int = 24
 
 
 def _proxy_dict(proxy_url: str) -> dict[str, str] | None:
@@ -73,9 +79,22 @@ def build_option_dict(settings: JmSettings, base_dir: Path) -> dict[str, Any]:
         impl = "html"
 
     threads = max(1, min(_clamp_int(settings.image_threads, 8), 32))
+    photo_threads = max(1, min(_clamp_int(settings.photo_threads, 2), 16))
     retries = max(1, min(_clamp_int(settings.retry_times, 3), 10))
+    timeout = max(5, min(_clamp_int(settings.timeout, 20), 120))
     domains = [str(d).strip() for d in (settings.domain_list or []) if str(d).strip()]
     domain_cfg: dict[str, list[str]] = {impl: domains} if domains else {}
+
+    meta_data: dict[str, Any] = {
+        "impersonate": "chrome",
+        # None 表示交给 jmcomic 取系统环境变量里的代理；填了则显式使用
+        "proxies": _proxy_dict(settings.proxy_url),
+        "timeout": timeout,
+    }
+    cookies = parse_cookies(settings.cookies)
+    if cookies:
+        # 仅登录可见的作品需要；cookie 只交给请求层，不写日志
+        meta_data["cookies"] = cookies
 
     return {
         "log": False,
@@ -85,7 +104,7 @@ def build_option_dict(settings: JmSettings, base_dir: Path) -> dict[str, Any]:
             "image": {"decode": True, "suffix": None},
             "threading": {
                 "image": threads,
-                "photo": 2,
+                "photo": photo_threads,
             },
         },
         "client": {
@@ -94,11 +113,7 @@ def build_option_dict(settings: JmSettings, base_dir: Path) -> dict[str, Any]:
             "domain": domain_cfg,
             "postman": {
                 "type": "curl_cffi",
-                "meta_data": {
-                    "impersonate": "chrome",
-                    # None 表示交给 jmcomic 取系统环境变量里的代理；填了则显式使用
-                    "proxies": _proxy_dict(settings.proxy_url),
-                },
+                "meta_data": meta_data,
             },
         },
         "plugins": {"valid": "ignore"},
@@ -261,6 +276,8 @@ class JmService:
                     stem,
                     max_bytes=max_bytes,
                 )
+                for pdf in pdfs:
+                    validate_pdf(pdf)
 
             self._log.info(
                 "[jmcomic] JM%s 已下载 %s 页（失败 %s 页 / %s 章），生成 %s 个 PDF",
@@ -345,3 +362,38 @@ class JmService:
 
         with ThreadPoolExecutor(max_workers=min(6, len(unique))) as pool:
             return list(pool.map(check, unique))
+
+
+def cleanup_stale_work_dirs(work_root: Path, max_age_hours: float, log: Any = None) -> int:
+    """删除 ``work_root`` 下超过 ``max_age_hours`` 的遗留任务目录。
+
+    用于清理进程被强杀、断电等情况下没来得及删除的工作目录。``max_age_hours <= 0``
+    表示不清理。返回删除的目录数量。
+    """
+    try:
+        age = float(max_age_hours)
+    except (TypeError, ValueError):
+        return 0
+    if age <= 0:
+        return 0
+    root = Path(work_root)
+    if not root.is_dir():
+        return 0
+    try:
+        cutoff = time.time() - age * 3600
+        children = list(root.iterdir())
+    except OSError:
+        return 0
+
+    removed = 0
+    for child in children:
+        try:
+            if not child.is_dir() or child.stat().st_mtime >= cutoff:
+                continue
+            shutil.rmtree(child, ignore_errors=True)
+            removed += 1
+        except OSError:
+            continue
+    if removed and log is not None:
+        log.info("[jmcomic] 已清理 %s 个超过 %s 小时的遗留任务目录", removed, age)
+    return removed

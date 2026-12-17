@@ -16,6 +16,27 @@ class PdfBuildError(RuntimeError):
     """图片无法合成 PDF。"""
 
 
+# 比它小的一定不是正常漫画 PDF，视为生成失败而不是发给用户
+MIN_PDF_BYTES = 1024
+
+
+def validate_pdf(path: Path) -> None:
+    """确认生成物是有效 PDF：文件存在、不小于 1KB、以 ``%PDF-`` 开头。"""
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise PdfBuildError(f"PDF 文件不存在：{path.name}") from exc
+    if size < MIN_PDF_BYTES:
+        raise PdfBuildError(f"生成的 PDF 为空或过小（{size} 字节）：{path.name}")
+    try:
+        with path.open("rb") as fp:
+            head = fp.read(5)
+    except OSError as exc:
+        raise PdfBuildError(f"PDF 文件无法读取：{path.name}") from exc
+    if head != b"%PDF-":
+        raise PdfBuildError(f"生成的文件不是有效 PDF（缺少 %PDF- 文件头）：{path.name}")
+
+
 def render_pdf(image_paths: Sequence[Path], out_path: Path) -> None:
     """把一组图片按顺序写成一个 PDF 文件。
 

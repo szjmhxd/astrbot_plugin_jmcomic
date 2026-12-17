@@ -44,6 +44,23 @@ def parse_album_id(text: str) -> str | None:
     return str(aid)
 
 
+def parse_cookies(raw: str) -> dict[str, str]:
+    """把浏览器复制的 ``k=v; k2=v2`` Cookie 字符串解析成字典。
+
+    空项、没有 ``=`` 的碎片会被跳过；值为空也保留（某些站点用空值占位）。
+    """
+    cookies: dict[str, str] = {}
+    for part in str(raw or "").split(";"):
+        part = part.strip()
+        if not part or "=" not in part:
+            continue
+        key, _, value = part.partition("=")
+        key = key.strip()
+        if key:
+            cookies[key] = value.strip()
+    return cookies
+
+
 def sanitize_filename(text: str, max_len: int = 80) -> str:
     """清理成 Windows / Linux 都能落盘的文件名片段。"""
     raw = str(text or "")

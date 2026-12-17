@@ -11,7 +11,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 if str(PLUGIN_ROOT) not in sys.path:
     sys.path.insert(0, str(PLUGIN_ROOT))
 
-from jm.pdf import PdfBuildError, build_pdfs, render_pdf
+from jm.pdf import PdfBuildError, build_pdfs, render_pdf, validate_pdf
 
 
 class FakeRenderer:
@@ -71,6 +71,30 @@ class BuildPdfsTest(unittest.TestCase):
 
     def test_empty_returns_empty(self):
         self.assertEqual(build_pdfs([], self.out_dir, "T", renderer=FakeRenderer()), [])
+
+
+class ValidatePdfTest(unittest.TestCase):
+    def test_accepts_valid_pdf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = Path(tmp) / "ok.pdf"
+            good.write_bytes(b"%PDF-1.5\n" + b"0" * 2000)
+            validate_pdf(good)
+
+    def test_rejects_bad_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            small = tmp_dir / "small.pdf"
+            small.write_bytes(b"%PDF-1.5")
+            with self.assertRaises(PdfBuildError):
+                validate_pdf(small)
+
+            wrong = tmp_dir / "wrong.pdf"
+            wrong.write_bytes(b"<html>" + b"x" * 2000)
+            with self.assertRaises(PdfBuildError):
+                validate_pdf(wrong)
+
+            with self.assertRaises(PdfBuildError):
+                validate_pdf(tmp_dir / "missing.pdf")
 
 
 class RealPdfTest(unittest.TestCase):

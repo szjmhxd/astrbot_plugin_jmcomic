@@ -27,11 +27,11 @@ from astrbot.api.message_components import File, Image, Node, Nodes, Plain
 from astrbot.api.star import Context, Star, StarTools
 
 from .jm.models import AlbumInfo, PreparedAlbum
-from .jm.service import JmService, JmSettings, friendly_error
+from .jm.service import JmService, JmSettings, cleanup_stale_work_dirs, friendly_error
 from .jm.utils import format_album_summary, parse_album_id, plan_forward_cards
 
 PLUGIN_NAME = "astrbot_plugin_jmcomic"
-PLUGIN_VERSION = "v1.0.0"
+PLUGIN_VERSION = "v1.1.0"
 
 # 合并转发节点里的发送者昵称；QQ 号优先取机器人自己的 QQ 号。
 FORWARD_NICKNAME = "JM"
@@ -44,6 +44,8 @@ class JmComicPlugin(Star):
         super().__init__(context)
         self.config = config or {}
         self._busy: set[str] = set()
+        self._download_sem: asyncio.Semaphore | None = None
+        self._download_sem_limit = 0
         logger.info("[jmcomic] 插件已加载，版本 %s", PLUGIN_VERSION)
 
     # ------------------------------------------------------------------
@@ -77,8 +79,11 @@ class JmComicPlugin(Star):
         return JmSettings(
             client_impl=str(self._opt("network", "client_impl", "html") or "html"),
             proxy_url=str(self._opt("network", "proxy_url", "") or ""),
+            cookies=str(self._opt("network", "cookies", "") or ""),
+            timeout=as_int(self._opt("network", "timeout", 20), 20, 5, 120),
             domain_list=[str(d) for d in domains],
             image_threads=as_int(self._opt("network", "image_threads", 8), 8, 1, 32),
+            photo_threads=as_int(self._opt("network", "photo_threads", 2), 2, 1, 16),
             retry_times=as_int(self._opt("network", "retry_times", 3), 3, 1, 10),
             send_images=bool(self._opt("delivery", "send_images", True)),
             send_pdf=send_pdf,
@@ -87,8 +92,10 @@ class JmComicPlugin(Star):
             send_interval=as_int(self._opt("delivery", "send_interval", 1), 1, 0, 30),
             pdf_max_mb=as_int(self._opt("delivery", "pdf_max_mb", 50), 50, 0, 2048),
             max_pages=as_int(self._opt("delivery", "max_pages", 0), 0, 0, 100000),
+            max_concurrent=as_int(self._opt("basic", "max_concurrent", 1), 1, 1, 3),
             allowed_sessions=[str(x).strip() for x in allowed if str(x).strip()],
             keep_files=bool(self._opt("advanced", "keep_files", False)),
+            stale_hours=as_int(self._opt("advanced", "stale_hours", 24), 24, 0, 720),
         )
 
     def _data_dir(self) -> Path:
@@ -214,6 +221,14 @@ class JmComicPlugin(Star):
     # 主流程
     # ------------------------------------------------------------------
 
+    def _download_semaphore(self, limit: int) -> asyncio.Semaphore:
+        """按配置的并发数取（必要时重建）全局下载信号量。"""
+        limit = max(1, min(int(limit or 1), 3))
+        if self._download_sem is None or self._download_sem_limit != limit:
+            self._download_sem = asyncio.Semaphore(limit)
+            self._download_sem_limit = limit
+        return self._download_sem
+
     async def _run_request(self, event: AstrMessageEvent, aid: str) -> None:
         settings = self._settings()
         if not self._allowed(event, settings):
@@ -232,7 +247,27 @@ class JmComicPlugin(Star):
             return
 
         self._busy.add(umo)
+        try:
+            sem = self._download_semaphore(settings.max_concurrent)
+            if sem.locked():
+                await self._reply(
+                    event, f"当前有其他任务在下载，JM{aid} 已排队，轮到后会自动开始。"
+                )
+            async with sem:
+                await self._process(event, aid, settings)
+        finally:
+            self._busy.discard(umo)
+
+    async def _process(self, event: AstrMessageEvent, aid: str, settings: JmSettings) -> None:
         service = self._new_service(settings)
+        if settings.stale_hours > 0 and not settings.keep_files:
+            try:
+                await asyncio.to_thread(
+                    cleanup_stale_work_dirs, service.work_root, settings.stale_hours, logger
+                )
+            except Exception:
+                logger.warning("[jmcomic] 清理过期临时目录失败", exc_info=True)
+
         prepared: PreparedAlbum | None = None
         try:
             started = time.perf_counter()
@@ -317,7 +352,6 @@ class JmComicPlugin(Star):
                 time.perf_counter() - started,
             )
         finally:
-            self._busy.discard(umo)
             if prepared is not None and not settings.keep_files:
                 await asyncio.to_thread(shutil.rmtree, str(prepared.work_dir), True)
 
@@ -359,6 +393,14 @@ class JmComicPlugin(Star):
             return
         await self._safe_run(event, aid)
 
+    @filter.regex(r"(?i)^\s*[/!#]?(?:jm|禁漫)\d{1,10}\s*$")
+    async def on_compact_command(self, event: AstrMessageEvent) -> None:
+        """支持 /jm123456、/jm422866 这类前缀与号码之间没有空格的写法。"""
+        aid = parse_album_id(event.get_message_str() or "")
+        if aid is None:
+            return
+        await self._safe_run(event, aid)
+
     @filter.regex(r"^\s*\d{1,10}\s*$")
     async def on_plain_number(self, event: AstrMessageEvent) -> None:
         """私聊里直接发号码触发（可在配置中关闭）。"""
@@ -383,13 +425,15 @@ class JmComicPlugin(Star):
         proxy_state = "已配置" if settings.proxy_url.strip() else "未配置（直连/环境代理）"
         lines = [
             "JM 漫画下载用法：",
-            "• 群聊/私聊：/jm 号码（别名 /禁漫）",
+            "• 群聊/私聊：/jm 号码（别名 /禁漫；也支持 /jm号码 无空格）",
             "• 私聊里可直接发送纯数字号码"
             + ("" if bool(self._opt("basic", "plain_id_in_private", True)) else "（当前已关闭）"),
             "",
             "当前配置：",
             f"• 客户端：{settings.client_impl}",
             f"• 代理：{proxy_state}",
+            f"• Cookie：{'已配置' if settings.cookies.strip() else '未配置（仅登录可见的内容会失败）'}",
+            f"• 同时下载：{settings.max_concurrent} 个任务",
             f"• 合并转发图片：{'开' if settings.send_images else '关'}"
             + f"，每条 {settings.pages_per_forward} 页",
             f"• 单独发送 PDF：{'开' if settings.send_pdf else '关'}"

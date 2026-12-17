@@ -14,6 +14,7 @@ from jm.models import AlbumInfo, PageRef
 from jm.utils import (
     format_album_summary,
     parse_album_id,
+    parse_cookies,
     plan_forward_cards,
     sanitize_filename,
     shorten,
@@ -55,6 +56,20 @@ class ParseAlbumIdTest(unittest.TestCase):
 
     def test_leading_zero_normalized(self):
         self.assertEqual(parse_album_id("00422866"), "422866")
+
+
+class ParseCookiesTest(unittest.TestCase):
+    def test_mixed_string(self):
+        raw = " AVS=abc123; sign=xyz== ; broken ; =emptykey; empty= ; k=v=1 "
+        self.assertEqual(
+            parse_cookies(raw),
+            {"AVS": "abc123", "sign": "xyz==", "empty": "", "k": "v=1"},
+        )
+
+    def test_empty(self):
+        self.assertEqual(parse_cookies(""), {})
+        self.assertEqual(parse_cookies("   ;  ; "), {})
+        self.assertEqual(parse_cookies(None), {})  # type: ignore[arg-type]
 
 
 class SanitizeFilenameTest(unittest.TestCase):

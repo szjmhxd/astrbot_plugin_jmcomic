@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from jm.service import (
     JmServiceError,
     JmSettings,
     build_option_dict,
+    cleanup_stale_work_dirs,
     collect_pages,
     friendly_error,
 )
@@ -157,6 +159,25 @@ class BuildOptionDictTest(unittest.TestCase):
     def test_unknown_impl_falls_back_to_html(self):
         data = build_option_dict(JmSettings(client_impl="nonsense"), Path("/tmp/x"))
         self.assertEqual(data["client"]["impl"], "html")
+
+    def test_cookies_timeout_photo_threads(self):
+        settings = JmSettings(
+            cookies=" AVS=abc123; sign=xyz; broken ; =emptykey; empty= ",
+            timeout=99,
+            photo_threads=99,
+        )
+        data = build_option_dict(settings, Path("/tmp/x"))
+        meta = data["client"]["postman"]["meta_data"]
+        self.assertEqual(meta["cookies"], {"AVS": "abc123", "sign": "xyz", "empty": ""})
+        self.assertEqual(meta["timeout"], 99)
+        self.assertEqual(data["download"]["threading"]["photo"], 16)
+        self.assertEqual(data["download"]["threading"]["image"], 8)
+
+    def test_timeout_clamped_and_no_cookies_key_when_empty(self):
+        data = build_option_dict(JmSettings(timeout=1), Path("/tmp/x"))
+        meta = data["client"]["postman"]["meta_data"]
+        self.assertEqual(meta["timeout"], 5)
+        self.assertNotIn("cookies", meta)
 
 
 class CollectPagesTest(unittest.TestCase):
@@ -301,6 +322,49 @@ class ServiceTest(unittest.TestCase):
             service.download(self._handle())
         work_root = self.tmp / "work"
         self.assertEqual(list(work_root.iterdir()) if work_root.exists() else [], [])
+
+
+class CleanupStaleWorkDirsTest(unittest.TestCase):
+    def test_removes_only_old_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / "old_job"
+            old.mkdir()
+            (old / "a.txt").write_text("x", encoding="utf-8")
+            new = root / "new_job"
+            new.mkdir()
+            loose = root / "notes.txt"
+            loose.write_text("keep", encoding="utf-8")
+            past = time.time() - 48 * 3600
+            import os
+
+            os.utime(old, (past, past))
+
+            removed = cleanup_stale_work_dirs(root, 24)
+            self.assertEqual(removed, 1)
+            self.assertFalse(old.exists())
+            self.assertTrue(new.exists())
+            self.assertTrue(loose.exists())
+
+    def test_disabled_and_missing_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(cleanup_stale_work_dirs(root / "not_exist", 24), 0)
+            self.assertEqual(cleanup_stale_work_dirs(root, 0), 0)
+            self.assertEqual(cleanup_stale_work_dirs(root, "bad"), 0)  # type: ignore[arg-type]
+
+    def test_logs_when_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / "old_job"
+            old.mkdir()
+            past = time.time() - 48 * 3600
+            import os
+
+            os.utime(old, (past, past))
+            logger = RecordingLogger()
+            self.assertEqual(cleanup_stale_work_dirs(root, 24, logger), 1)
+            self.assertTrue(logger.texts("info"))
 
 
 if __name__ == "__main__":
